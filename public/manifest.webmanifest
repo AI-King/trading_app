@@ -1,0 +1,15 @@
+{
+  "id": "/",
+  "name": "Basket Trader",
+  "short_name": "Basket Trader",
+  "description": "Champion paper basket fills, slippage and P&L",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "background_color": "#10161e",
+  "theme_color": "#10161e",
+  "icons": [
+    {"src": "/icons/basket-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any"},
+    {"src": "/icons/basket-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any maskable"}
+  ]
+}

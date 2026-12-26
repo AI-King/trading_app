@@ -1,0 +1,13 @@
+[Unit]
+Description=Champion basket paper simulator
+After=network.target
+
+[Service]
+User=patil_mukesh230
+WorkingDirectory=/home/patil_mukesh230/basket-trader
+ExecStart=/home/patil_mukesh230/kite-nse1000/.venv/bin/python -u /home/patil_mukesh230/basket-trader/server.py --feed /home/patil_mukesh230/kite-nse1000/market_data_nse1000
+Restart=on-failure
+UMask=0077
+
+[Install]
+WantedBy=multi-user.target

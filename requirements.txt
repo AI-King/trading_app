@@ -1,0 +1,4 @@
+kiteconnect>=5,<6
+pyarrow
+python-dotenv
+tzdata

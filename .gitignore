@@ -1,0 +1,14 @@
+node_modules/
+dist/
+__pycache__/
+paper.sqlite3*
+paper-kotak.sqlite3*
+*.sqlite3*
+*.log
+.env
+.session
+.venv/
+.kotak-venv/
+market_data*/
+*.parquet
+*.zip
