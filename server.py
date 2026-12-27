@@ -342,8 +342,6 @@ def v2_snapshot(root, today, live_quotes=None):
          "'BUY'", "t.entry_ltp", "t.entry_ask", "t.exit_bid", 22.0),
         ("short", "v2_0915_short_paper.sqlite3", "short", "b.exec_day", "b.exec_day",
          "'SELL'", "t.entry_open", "t.entry_open", "t.exit_ask", 8.0),
-        ("wolfpack", "v2_1030_wolfpack_paper.sqlite3", "wp", "b.trade_day", "b.trade_day",
-         "CASE WHEN t.side='LONG' THEN 'BUY' ELSE 'SELL' END", "t.entry_ltp", "t.entry_l5", "t.exit_l5", 8.0),
     )
     engines = []
     for engine, filename, prefix, day, exit_day, side, entry, book_entry, book_exit, book_cost in sources:

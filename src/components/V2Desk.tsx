@@ -1,0 +1,360 @@
+import {useState} from 'react';
+import type {V2Engine} from '../types';
+import {v2Books} from '../types';
+import {bps, istTime, marketSessionNow, money, moneySigned, pnlColor, v2BookName} from '../utils';
+
+type Props = {
+  engines?: V2Engine[];
+  quoteStatus?: string;
+  shortOnly?: boolean;
+};
+
+export function V2Desk({engines, quoteStatus, shortOnly = false}: Props) {
+  const [session, setSession] = useState('');
+  const [filter, setFilter] = useState('');
+  const [book, setBook] = useState(false);
+  const [capital, setCapital] = useState(() => {
+    try { return localStorage.getItem('v2-paper-capital') || '200000'; }
+    catch { return '200000'; }
+  });
+
+  const capitalValue = Number(capital);
+  const validCapital = Number.isFinite(capitalValue) && capitalValue > 0;
+
+  const market = marketSessionNow();
+  const activeDays = [...new Set(
+    (engines ?? []).flatMap(e =>
+      e.baskets.flatMap(b => [b.day, ...b.trades.flatMap(t => (t.exit_ts ? [t.exit_ts.slice(0, 10)] : []))])
+    )
+  )].sort().reverse();
+  const days = [...new Set([market.day, ...activeDays])].sort().reverse();
+  const defaultDay = activeDays[0] ?? market.day;
+  const day = days.includes(session) ? session : defaultDay;
+  const entriesOnly = market.afterClose && day === market.day;
+
+  const visibleEngineEntries = Object.entries(v2Books).filter(
+    ([key]) => (!filter || filter === key) && (!shortOnly || key !== 'm3b')
+  );
+
+  // Aggregate KPI metrics across visible engines for the selected session
+  let totRealizedBp = 0, cntRealized = 0;
+  let totUnrealBp = 0, cntUnreal = 0;
+  let totEntered = 0, totLegs = 0, totBaskets = 0;
+
+  const engineRows = visibleEngineEntries.map(([key, info]) => {
+    const engine = engines?.find(e => e.engine === key);
+    const matching = (engine?.baskets ?? [])
+      .filter(b =>
+        b.day === day ||
+        b.trades.some(t => t.exit_ts?.slice(0, 10) === day) ||
+        (b.status === 'OPEN' && b.day < day && b.planned_exit_day >= day)
+      )
+      .filter(b => !shortOnly || b.book.includes('ShortOnly'));
+
+    const baskets = entriesOnly
+      ? matching
+          .map(b => ({...b, trades: b.trades.filter(t => t.entry !== null && t.exit === null && t.entry_ts?.slice(0, 10) === day)}))
+          .filter(b => b.trades.length > 0)
+      : matching;
+
+    for (const b of baskets) {
+      totBaskets++;
+      const entered = b.trades.filter(t => t.entry !== null);
+      const open = entered.filter(t => t.exit === null);
+      totEntered += entered.length;
+      totLegs += b.trades.length;
+      const closedVal = book ? b.basket_l5_net_bp : b.basket_net_bp;
+      if (closedVal !== null) {
+        totRealizedBp += closedVal;
+        cntRealized++;
+      }
+      const valued = open.filter(t => (book ? t.open_l5_net_bp : t.open_net_bp) !== undefined);
+      if (valued.length) {
+        totUnrealBp += valued.reduce((s, t) => s + t.weight * (book ? t.open_l5_net_bp! : t.open_net_bp!), 0);
+        cntUnreal++;
+      }
+    }
+
+    const pending = !entriesOnly && day === market.day
+      ? info.books.filter(name => (!shortOnly || name.includes('ShortOnly')) && !matching.some(b => b.book === name))
+      : [];
+
+    return {key, info, engine, baskets, pending};
+  });
+
+  const avgRealizedBp = cntRealized ? totRealizedBp / cntRealized : null;
+  const avgUnrealBp = cntUnreal ? totUnrealBp / cntUnreal : null;
+  const totRealizedInr = cntRealized && validCapital ? (totRealizedBp * capitalValue) / 10000 : null;
+  const totUnrealInr = cntUnreal && validCapital ? (totUnrealBp * capitalValue) / 10000 : null;
+
+  return (
+    <div className="desk-stack">
+      {/* Executive KPI Strip */}
+      <section className="kpi-grid" aria-label="Session summary">
+        <div className="kpi-card">
+          <span className="kpi-label">Avg Realized Net</span>
+          <strong className={`kpi-value ${pnlColor(avgRealizedBp)}`}>{bps(avgRealizedBp)}</strong>
+          <span className="kpi-sub">
+            {totRealizedInr !== null ? `${moneySigned(totRealizedInr)} across ${cntRealized} books` : `${cntRealized} closed books`}
+          </span>
+        </div>
+        <div className="kpi-card">
+          <span className="kpi-label">Avg Live Unrealized</span>
+          <strong className={`kpi-value ${pnlColor(avgUnrealBp)}`}>{bps(avgUnrealBp)}</strong>
+          <span className="kpi-sub">
+            {totUnrealInr !== null ? `${moneySigned(totUnrealInr)} across ${cntUnreal} open books` : `${cntUnreal} open books`}
+          </span>
+        </div>
+        <div className="kpi-card">
+          <span className="kpi-label">Execution Fill Rate</span>
+          <strong className="kpi-value">{totLegs ? `${totEntered}/${totLegs}` : '0/0'}</strong>
+          <span className="kpi-sub">{totBaskets} active baskets on {day}</span>
+        </div>
+        <div className="kpi-card">
+          <span className="kpi-label">Valuation Engine</span>
+          <strong className="kpi-value kpi-sm">{book ? 'L5 Order Book' : 'LTP Net'}</strong>
+          <span className="kpi-sub">{quoteStatus ?? 'Waiting for live quotes'}</span>
+        </div>
+      </section>
+
+      {/* Unified Control Bar */}
+      <section className="panel toolbar-panel">
+        <div className="toolbar-head">
+          <div>
+            <h2>{shortOnly ? 'Short-Only MIS Desk' : 'System V2 Execution Desk'}</h2>
+            <p className="muted-sub">Weighted net returns in basis points &amp; simulated ₹ · All timestamps IST</p>
+          </div>
+          <div className="toolbar-controls">
+            <label className="field-inline">
+              <span>Session</span>
+              <select value={day} onChange={e => setSession(e.target.value)}>
+                {days.map(d => (
+                  <option key={d} value={d}>{d === market.day ? `Today · ${d}` : d}</option>
+                ))}
+              </select>
+            </label>
+
+            {!entriesOnly && (
+              <div className="field-inline">
+                <span>Valuation</span>
+                <div className="seg-group" role="group" aria-label="V2 valuation">
+                  <button type="button" aria-pressed={!book} onClick={() => setBook(false)}>LTP</button>
+                  <button type="button" aria-pressed={book} onClick={() => setBook(true)}>L5 Book</button>
+                </div>
+              </div>
+            )}
+
+            {!entriesOnly && (
+              <label className="field-inline">
+                <span>Capital / Basket (₹)</span>
+                <input
+                  type="number"
+                  min="1"
+                  step="10000"
+                  inputMode="numeric"
+                  className="capital-input"
+                  value={capital}
+                  onChange={e => {
+                    setCapital(e.target.value);
+                    if (Number(e.target.value) > 0) {
+                      try { localStorage.setItem('v2-paper-capital', e.target.value); } catch { /* ignore */ }
+                    }
+                  }}
+                />
+              </label>
+            )}
+
+            <label className="field-inline">
+              <span>Engine</span>
+              <select value={filter} onChange={e => setFilter(e.target.value)}>
+                <option value="">All engines</option>
+                {Object.entries(v2Books)
+                  .filter(([k]) => !shortOnly || k !== 'm3b')
+                  .map(([k, info]) => (
+                    <option key={k} value={k}>{info.label}</option>
+                  ))}
+              </select>
+            </label>
+          </div>
+        </div>
+        {entriesOnly && (
+          <div className="info-banner">Market closed · Showing today’s newly entered overnight positions only.</div>
+        )}
+      </section>
+
+      {/* Engine Sections */}
+      {engineRows.map(({key, info, engine, baskets, pending}) => {
+        if (entriesOnly && baskets.length === 0) return null;
+        return (
+          <section className="panel engine-panel" key={key}>
+            <div className="engine-head">
+              <div className="engine-title">
+                <span className="engine-tag">{info.tag}</span>
+                <h3>{info.label}</h3>
+                <span className="schedule-text">{info.schedule}</span>
+              </div>
+              <span className={`avail-badge ${engine?.available ? 'ok' : 'off'}`}>
+                {engine?.available ? `${baskets.length} active` : 'Ledger unavailable'}
+              </span>
+            </div>
+
+            {baskets.length > 0 && (
+              <div className="basket-list">
+                {baskets.map((b, idx) => {
+                  const entered = b.trades.filter(t => t.entry !== null);
+                  const open = entered.filter(t => t.exit === null);
+                  const valued = open.filter(t => (book ? t.open_l5_net_bp : t.open_net_bp) !== undefined);
+                  const unrealBp = valued.length
+                    ? valued.reduce((s, t) => s + t.weight * (book ? t.open_l5_net_bp! : t.open_net_bp!), 0)
+                    : null;
+                  const closedBp = book ? b.basket_l5_net_bp : b.basket_net_bp;
+                  const primaryBp = closedBp ?? unrealBp;
+                  const primaryInr = primaryBp !== null && validCapital ? (primaryBp * capitalValue) / 10000 : null;
+                  const statusClass = b.status === 'OPEN' ? 'st-open' : b.status.includes('CLOSE') ? 'st-closed' : 'st-other';
+
+                  return (
+                    <details className="desk-basket" key={b.id} open={idx === 0 && baskets.length <= 4}>
+                      <summary className="desk-basket-summary">
+                        <div className="basket-summary-left">
+                          <span className="chevron" aria-hidden="true" />
+                          <div>
+                            <div className="basket-name-row">
+                              <strong>{v2BookName(b.book)}</strong>
+                              <span className={`status-pill ${statusClass}`}>{b.status.replace(/_/g, ' ')}</span>
+                            </div>
+                            <span className="basket-meta">
+                              {b.day} → {b.planned_exit_day} · {entered.length}/{b.trades.length} filled
+                              {open.length > 0 && !entriesOnly ? ` · ${valued.length}/${open.length} quoted` : ''}
+                            </span>
+                          </div>
+                        </div>
+
+                        {!entriesOnly && (
+                          <div className="basket-summary-right">
+                            <div className="pnl-pill-block">
+                              <span className="pnl-kind">{closedBp !== null ? 'Realized Net' : 'Unrealized Net'}</span>
+                              <strong className={`pnl-num ${pnlColor(primaryBp)}`}>
+                                {bps(primaryBp)}
+                                {primaryInr !== null && <span className="pnl-inr"> ({moneySigned(primaryInr)})</span>}
+                              </strong>
+                            </div>
+                          </div>
+                        )}
+                      </summary>
+
+                      {/* Desktop Institutional Table */}
+                      <div className="table-wrap desktop-only">
+                        <table className="desk-table">
+                          <thead>
+                            <tr>
+                              <th>Symbol</th>
+                              <th>Side</th>
+                              <th className="num">Weight</th>
+                              <th className="num">Entry (LTP)</th>
+                              <th className="num">Entry (L5)</th>
+                              {!entriesOnly && <th className="num">{book ? 'Best Exit Quote' : 'Live LTP'}</th>}
+                              {!entriesOnly && <th className="num">Exit ({book ? 'L5' : 'LTP'})</th>}
+                              {!entriesOnly && <th className="num">Net (bp)</th>}
+                              {!entriesOnly && validCapital && <th className="num">Net (₹)</th>}
+                            </tr>
+                          </thead>
+                          <tbody>
+                            {b.trades.map(t => {
+                              const ret = t.exit !== null
+                                ? (book ? t.l5_net_bp : t.net_bp)
+                                : (book ? t.open_l5_net_bp : t.open_net_bp) ?? null;
+                              const legInr = ret !== null && validCapital ? (capitalValue * t.weight * ret) / 10000 : null;
+                              return (
+                                <tr key={t.trade_id}>
+                                  <td className="sym-cell"><strong>{t.symbol}</strong></td>
+                                  <td><span className={`side-pill side-${t.side.toLowerCase()}`}>{t.side}</span></td>
+                                  <td className="num">{(t.weight * 100).toFixed(1)}%</td>
+                                  <td className="num">
+                                    {money(t.entry)}
+                                    {t.entry_ts && <small className="cell-ts">{t.entry_ts.slice(11, 19)}</small>}
+                                  </td>
+                                  <td className="num">{money(t.book_entry)}</td>
+                                  {!entriesOnly && (
+                                    <td className="num">
+                                      {money((book ? t.book_mark : t.mark) ?? null)}
+                                      {t.mark_at && <small className="cell-ts">{istTime(t.mark_at)}</small>}
+                                    </td>
+                                  )}
+                                  {!entriesOnly && (
+                                    <td className="num">
+                                      {money(book ? t.book_exit : t.exit)}
+                                      {t.exit_ts && <small className="cell-ts">{t.exit_ts.slice(11, 19)}</small>}
+                                    </td>
+                                  )}
+                                  {!entriesOnly && <td className={`num bold ${pnlColor(ret)}`}>{bps(ret)}</td>}
+                                  {!entriesOnly && validCapital && <td className={`num bold ${pnlColor(legInr)}`}>{moneySigned(legInr)}</td>}
+                                </tr>
+                              );
+                            })}
+                          </tbody>
+                        </table>
+                      </div>
+
+                      {/* Mobile Clean Cards */}
+                      <div className="mobile-cards mobile-only">
+                        {b.trades.map(t => {
+                          const ret = t.exit !== null
+                            ? (book ? t.l5_net_bp : t.net_bp)
+                            : (book ? t.open_l5_net_bp : t.open_net_bp) ?? null;
+                          const legInr = ret !== null && validCapital ? (capitalValue * t.weight * ret) / 10000 : null;
+                          return (
+                            <div className="m-trade-card" key={t.trade_id}>
+                              <div className="m-trade-top">
+                                <div className="m-trade-sym">
+                                  <strong>{t.symbol}</strong>
+                                  <span className={`side-pill side-${t.side.toLowerCase()}`}>{t.side}</span>
+                                  <span className="m-wt">{(t.weight * 100).toFixed(1)}%</span>
+                                </div>
+                                <div className="m-trade-pnl">
+                                  {entriesOnly ? (
+                                    <strong>{money(t.entry)}</strong>
+                                  ) : (
+                                    <>
+                                      <strong className={pnlColor(ret)}>{bps(ret)}</strong>
+                                      {legInr !== null && <small className={pnlColor(legInr)}>{moneySigned(legInr)}</small>}
+                                    </>
+                                  )}
+                                </div>
+                              </div>
+                              <div className="m-trade-grid">
+                                <div><span>Entry</span><strong>{money(t.entry)}</strong></div>
+                                <div><span>L5 Entry</span><strong>{money(t.book_entry)}</strong></div>
+                                {!entriesOnly && <div><span>Mark</span><strong>{money((book ? t.book_mark : t.mark) ?? null)}</strong></div>}
+                                {!entriesOnly && <div><span>Exit</span><strong>{money(book ? t.book_exit : t.exit)}</strong></div>}
+                              </div>
+                            </div>
+                          );
+                        })}
+                      </div>
+                    </details>
+                  );
+                })}
+              </div>
+            )}
+
+            {pending.length > 0 && (
+              <div className="pending-strip">
+                {pending.map(name => (
+                  <div className="pending-chip" key={name}>
+                    <span className="pending-dot" />
+                    <span>{v2BookName(name)}</span>
+                    <small>{engine?.available ? 'Awaiting schedule' : 'Unavailable'}</small>
+                  </div>
+                ))}
+              </div>
+            )}
+
+            {!baskets.length && !pending.length && (
+              <p className="empty-state">No baskets recorded for this session.</p>
+            )}
+          </section>
+        );
+      })}
+    </div>
+  );
+}
