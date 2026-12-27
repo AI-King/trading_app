@@ -1,7 +1,7 @@
 import {useState} from 'react';
-import type {V2Engine} from '../types';
+import type {HorizonBucket, SegmentBucket, V2Engine} from '../types';
 import {v2Books} from '../types';
-import {bps, istTime, marketSessionNow, money, moneySigned, pnlColor, v2BookName} from '../utils';
+import {bps, classifyV2, istTime, marketSessionNow, money, moneySigned, pnlColor, v2BookName} from '../utils';
 
 type Props = {
   engines?: V2Engine[];
@@ -12,6 +12,8 @@ type Props = {
 export function V2Desk({engines, quoteStatus, shortOnly = false}: Props) {
   const [session, setSession] = useState('');
   const [filter, setFilter] = useState('');
+  const [horizonFilter, setHorizonFilter] = useState<'ALL' | HorizonBucket>('ALL');
+  const [segmentFilter, setSegmentFilter] = useState<'ALL' | SegmentBucket>('ALL');
   const [book, setBook] = useState(false);
   const [capital, setCapital] = useState(() => {
     try { return localStorage.getItem('v2-paper-capital') || '200000'; }
@@ -32,9 +34,13 @@ export function V2Desk({engines, quoteStatus, shortOnly = false}: Props) {
   const day = days.includes(session) ? session : defaultDay;
   const entriesOnly = market.afterClose && day === market.day;
 
-  const visibleEngineEntries = Object.entries(v2Books).filter(
-    ([key]) => (!filter || filter === key) && (!shortOnly || key !== 'm3b')
-  );
+  const visibleEngineEntries = Object.entries(v2Books).filter(([key]) => {
+    if (filter && filter !== key) return false;
+    if (shortOnly && key === 'm3b') return false;
+    if (horizonFilter === 'BTST' && key !== 'm3b') return false;
+    if (horizonFilter === 'Intraday' && key === 'm3b') return false;
+    return true;
+  });
 
   // Aggregate KPI metrics across visible engines for the selected session
   let totRealizedBp = 0, cntRealized = 0;
@@ -49,7 +55,12 @@ export function V2Desk({engines, quoteStatus, shortOnly = false}: Props) {
         b.trades.some(t => t.exit_ts?.slice(0, 10) === day) ||
         (b.status === 'OPEN' && b.day < day && b.planned_exit_day >= day)
       )
-      .filter(b => !shortOnly || b.book.includes('ShortOnly') || b.book.includes('ChampB'));
+      .filter(b => !shortOnly || b.book.includes('ShortOnly') || b.book.includes('ChampB'))
+      .filter(b => {
+        const meta = classifyV2(key, b.book);
+        return (horizonFilter === 'ALL' || meta.horizon === horizonFilter) &&
+               (segmentFilter === 'ALL' || meta.segment === segmentFilter);
+      });
 
     const baskets = entriesOnly
       ? matching
@@ -163,6 +174,30 @@ export function V2Desk({engines, quoteStatus, shortOnly = false}: Props) {
                 />
               </label>
             )}
+
+            {!shortOnly && (
+              <div className="field-inline">
+                <span>Horizon</span>
+                <div className="seg-group" role="group" aria-label="V2 horizon filter">
+                  {(['ALL', 'Intraday', 'BTST'] as const).map(h => (
+                    <button key={h} type="button" aria-pressed={horizonFilter === h} onClick={() => setHorizonFilter(h)}>
+                      {h === 'ALL' ? 'All' : h}
+                    </button>
+                  ))}
+                </div>
+              </div>
+            )}
+
+            <div className="field-inline">
+              <span>Segment</span>
+              <div className="seg-group" role="group" aria-label="V2 segment filter">
+                {(['ALL', 'F&O', 'Non-F&O'] as const).map(s => (
+                  <button key={s} type="button" aria-pressed={segmentFilter === s} onClick={() => setSegmentFilter(s)}>
+                    {s === 'ALL' ? 'All' : s}
+                  </button>
+                ))}
+              </div>
+            </div>
 
             <label className="field-inline">
               <span>Engine</span>

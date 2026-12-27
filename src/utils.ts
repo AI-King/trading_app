@@ -1,5 +1,24 @@
-import type {Basket, ClockTrade, StrategyGroup, Theme} from './types';
+import type {Basket, ClockTrade, HorizonBucket, SegmentBucket, StrategyGroup, Theme} from './types';
 import {THEME_OPTIONS} from './types';
+
+export function classifyV2(engine: string, book: string): {horizon: HorizonBucket; segment: SegmentBucket} {
+  const horizon: HorizonBucket = engine === 'm3b' || /btst|m3b/i.test(book) ? 'BTST' : 'Intraday';
+  const segment: SegmentBucket = /top180|fo_|f&o|nfo/i.test(book) ? 'F&O' : 'Non-F&O';
+  return {horizon, segment};
+}
+
+export function classifyV1(clockTag: string, name: string): {horizon: HorizonBucket; segment: SegmentBucket} {
+  const horizon: HorizonBucket =
+    /^BTST_|^FO_LS_1520|^FO_OPT_/i.test(clockTag) || /btst|1520_fo/i.test(name) ? 'BTST' : 'Intraday';
+  const segment: SegmentBucket =
+    /^FO_/i.test(clockTag) || /top180|fo_ls|fo_opt|f&o|nfo/i.test(name) ? 'F&O' : 'Non-F&O';
+  return {horizon, segment};
+}
+
+export function classifyOpening(category: string): {horizon: HorizonBucket; segment: SegmentBucket} {
+  const segment: SegmentBucket = /top180|fo_|f&o|nfo/i.test(category) ? 'F&O' : 'Non-F&O';
+  return {horizon: 'Intraday', segment};
+}
 
 export const themeKey = 'basket-trader-theme';
 

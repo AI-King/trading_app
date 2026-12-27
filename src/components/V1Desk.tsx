@@ -1,8 +1,8 @@
 import {useState} from 'react';
 import {btstReplay} from '../btstReplay';
-import type {Snapshot} from '../types';
+import type {HorizonBucket, SegmentBucket, Snapshot} from '../types';
 import {clockNames, isDiscardedClock} from '../types';
-import {clockBasketName, closedPnl, istTime, marketSessionNow, money, moneySigned, openPnl, pnlColor} from '../utils';
+import {classifyV1, clockBasketName, closedPnl, istTime, marketSessionNow, money, moneySigned, openPnl, pnlColor} from '../utils';
 
 type Props = {
   baskets: Snapshot['multiclock'];
@@ -13,6 +13,8 @@ export function V1Desk({baskets, quoteStatus}: Props) {
   const replayLink = window.location.hash === '#btst-replay';
   const [session, setSession] = useState(replayLink ? btstReplay.date : '');
   const [clock, setClock] = useState(replayLink ? 'BTST_ENTRY_1520' : '');
+  const [horizonFilter, setHorizonFilter] = useState<'ALL' | HorizonBucket>('ALL');
+  const [segmentFilter, setSegmentFilter] = useState<'ALL' | SegmentBucket>('ALL');
   const [book, setBook] = useState(false);
 
   const market = marketSessionNow();
@@ -35,7 +37,13 @@ export function V1Desk({baskets, quoteStatus}: Props) {
 
   const clocks = [...new Set(today.map(b => b.clock_tag))];
   const currentClock = clocks.includes(clock) ? clock : '';
-  const visible = today.filter(b => !currentClock || b.clock_tag === currentClock);
+  const visible = today.filter(b => {
+    if (currentClock && b.clock_tag !== currentClock) return false;
+    const meta = classifyV1(b.clock_tag, b.name);
+    if (horizonFilter !== 'ALL' && meta.horizon !== horizonFilter) return false;
+    if (segmentFilter !== 'ALL' && meta.segment !== segmentFilter) return false;
+    return true;
+  });
 
   let totRealized = 0, hasRealized = false;
   let totOpen = 0, hasOpen = false;
@@ -98,6 +106,26 @@ export function V1Desk({baskets, quoteStatus}: Props) {
                 </select>
               </label>
             )}
+            <div className="field-inline">
+              <span>Horizon</span>
+              <div className="seg-group" role="group" aria-label="V1 horizon filter">
+                {(['ALL', 'Intraday', 'BTST'] as const).map(h => (
+                  <button key={h} type="button" aria-pressed={horizonFilter === h} onClick={() => setHorizonFilter(h)}>
+                    {h === 'ALL' ? 'All' : h}
+                  </button>
+                ))}
+              </div>
+            </div>
+            <div className="field-inline">
+              <span>Segment</span>
+              <div className="seg-group" role="group" aria-label="V1 segment filter">
+                {(['ALL', 'F&O', 'Non-F&O'] as const).map(s => (
+                  <button key={s} type="button" aria-pressed={segmentFilter === s} onClick={() => setSegmentFilter(s)}>
+                    {s === 'ALL' ? 'All' : s}
+                  </button>
+                ))}
+              </div>
+            </div>
             {!entriesOnly && (
               <div className="field-inline">
                 <span>Mark</span>

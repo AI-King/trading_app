@@ -1,11 +1,12 @@
 import {useState} from 'react';
-import type {HistoryBasket, HistoryLeg, Snapshot} from '../types';
+import type {HistoryBasket, HistoryLeg, HorizonBucket, SegmentBucket, Snapshot} from '../types';
 import {ENABLE_KOTAK_UI, isDiscardedClock} from '../types';
-import {bps, clockBasketName, closedPnl, exitSession, inrCompact, istTime, marketSessionNow, money, moneySigned, pnlColor, v2BookName} from '../utils';
+import {bps, classifyOpening, classifyV1, classifyV2, clockBasketName, closedPnl, exitSession, inrCompact, istTime, marketSessionNow, money, moneySigned, pnlColor, v2BookName} from '../utils';
 
 type Props = {data: Snapshot};
 
 type ExtendedBasket = HistoryBasket & {capital: number};
+type GroupByMode = 'strategy' | 'horizon' | 'segment' | 'horizon_segment' | 'system';
 
 function EquityChart({points, title}: {points: {day: string; daily: number; cum: number}[]; title: string}) {
   if (points.length < 1) {
@@ -158,6 +159,9 @@ export function HistoryDesk({data}: Props) {
   const [broker, setBroker] = useState('zerodha');
   const [book, setBook] = useState(false);
   const [strategyFilter, setStrategyFilter] = useState('ALL');
+  const [horizonFilter, setHorizonFilter] = useState<'ALL' | HorizonBucket>('ALL');
+  const [segmentFilter, setSegmentFilter] = useState<'ALL' | SegmentBucket>('ALL');
+  const [groupBy, setGroupBy] = useState<GroupByMode>('strategy');
   const [fromDate, setFromDate] = useState('');
   const [uptoDate, setUptoDate] = useState('');
   const [capital, setCapital] = useState(() => {
@@ -168,12 +172,20 @@ export function HistoryDesk({data}: Props) {
   const capitalValue = Number(capital);
   const validCapital = Number.isFinite(capitalValue) && capitalValue > 0;
   const history = new Map<string, ExtendedBasket>();
-  const groups = ['V2', 'V1', 'Opening'] as const;
 
-  function addLeg(group: HistoryBasket['group'], id: string, name: string, leg: HistoryLeg, cap: number) {
+  function addLeg(
+    group: HistoryBasket['group'],
+    id: string,
+    name: string,
+    leg: HistoryLeg,
+    cap: number,
+    meta: {horizon: HorizonBucket; segment: SegmentBucket},
+  ) {
     const day = exitSession(leg.exitAt);
     const key = `${day}:${group}:${id}`;
-    if (!history.has(key)) history.set(key, {day, key, name, group, legs: [], capital: cap});
+    if (!history.has(key)) {
+      history.set(key, {day, key, name, group, horizon: meta.horizon, segment: meta.segment, legs: [], capital: cap});
+    }
     history.get(key)!.legs.push(leg);
   }
 
@@ -182,32 +194,35 @@ export function HistoryDesk({data}: Props) {
     : (book ? data.book_baskets : data.baskets);
 
   for (const b of opening ?? []) {
+    const meta = classifyOpening(b.category);
     for (const t of b.trades) {
       if (t.exit_at && t.net !== null && t.entry !== null && t.exit !== null) {
-        addLeg('Opening', String(b.id), `${b.category} · K=${b.k}`, {symbol: t.symbol, side: t.side, exitAt: t.exit_at, pnl: t.net}, b.margin || 100000);
+        addLeg('Opening', String(b.id), `${b.category} · K=${b.k}`, {symbol: t.symbol, side: t.side, exitAt: t.exit_at, pnl: t.net}, b.margin || 100000, meta);
       }
     }
   }
   for (const b of data.multiclock ?? []) {
     if (isDiscardedClock(b.clock_tag, b.name)) continue;
+    const meta = classifyV1(b.clock_tag, b.name);
     const estCap = b.trades.reduce((s, t) => s + (t.entry_price ? t.entry_price * t.qty : 0), 0) || 100000;
     for (const t of b.trades) {
       const pnl = closedPnl(t);
       if (t.exit_at && pnl !== null) {
-        addLeg('V1', String(b.id), clockBasketName(b.name), {symbol: t.symbol, side: t.side, exitAt: t.exit_at, pnl}, estCap);
+        addLeg('V1', String(b.id), clockBasketName(b.name), {symbol: t.symbol, side: t.side, exitAt: t.exit_at, pnl}, estCap, meta);
       }
     }
   }
   for (const engine of data.v2 ?? []) {
     if (engine.engine === 'wolfpack') continue;
     for (const b of engine.baskets) {
+      const meta = classifyV2(engine.engine, b.book);
       for (const t of b.trades) {
         const ret = book ? t.l5_net_bp : t.net_bp;
         if (validCapital && t.exit_ts && t.entry !== null && t.exit !== null && ret !== null) {
           const bp = ret * t.weight;
           addLeg('V2', `${engine.engine}:${b.id}`, v2BookName(b.book), {
             symbol: t.symbol, side: t.side, exitAt: t.exit_ts, bp, pnl: (bp * capitalValue) / 10000,
-          }, capitalValue);
+          }, capitalValue, meta);
         }
       }
     }
@@ -217,28 +232,77 @@ export function HistoryDesk({data}: Props) {
   const allDatesAsc = [...new Set(allBaskets.map(b => b.day))].sort();
   const stratOptions = [...new Set(allBaskets.map(b => `${b.group}::${b.name}`))].sort();
 
-  // Apply Date Range (From -> Up To) & Strategy Filter
+  // Apply Date Range (From -> Up To), Horizon, Segment & Strategy Filters
   const dateFiltered = allBaskets.filter(b =>
     (!fromDate || b.day >= fromDate) && (!uptoDate || b.day <= uptoDate)
   );
-  const filteredBaskets = dateFiltered.filter(b => {
+  const bucketFiltered = dateFiltered.filter(b =>
+    (horizonFilter === 'ALL' || b.horizon === horizonFilter) &&
+    (segmentFilter === 'ALL' || b.segment === segmentFilter)
+  );
+  const filteredBaskets = bucketFiltered.filter(b => {
     if (strategyFilter === 'ALL') return true;
     if (strategyFilter === 'GROUP:V2') return b.group === 'V2';
     if (strategyFilter === 'GROUP:V1') return b.group === 'V1';
     if (strategyFilter === 'GROUP:Opening') return b.group === 'Opening';
+    if (strategyFilter.startsWith('HORIZON:')) return b.horizon === strategyFilter.replace('HORIZON:', '');
+    if (strategyFilter.startsWith('SEGMENT:')) return b.segment === strategyFilter.replace('SEGMENT:', '');
+    if (strategyFilter.startsWith('HS:')) {
+      const [h, s] = strategyFilter.replace('HS:', '').split('|');
+      return b.horizon === h && b.segment === s;
+    }
     return `${b.group}::${b.name}` === strategyFilter;
   });
 
   const metrics = calcMetrics(filteredBaskets);
 
-  // Per-strategy leaderboard (within the selected date range!)
-  const stratKeysInRange = [...new Set(dateFiltered.map(b => `${b.group}::${b.name}`))];
-  const leaderboard = stratKeysInRange.map(sk => {
-    const [grp, name] = sk.split('::');
-    const rows = dateFiltered.filter(b => `${b.group}::${b.name}` === sk);
-    const m = calcMetrics(rows);
-    return {sk, grp, name, ...m};
-  }).sort((a, b) => b.cum - a.cum);
+  // Dynamic Leaderboard based on groupBy mode
+  const bucketKeyOf = (b: ExtendedBasket): {key: string; label: string; tag: string; filterVal: string} => {
+    if (groupBy === 'horizon') {
+      return {key: b.horizon, label: b.horizon, tag: b.horizon === 'BTST' ? 'Overnight' : 'Same-Day', filterVal: `HORIZON:${b.horizon}`};
+    }
+    if (groupBy === 'segment') {
+      return {key: b.segment, label: b.segment, tag: b.segment === 'F&O' ? 'Top-180 / NFO' : 'Cash Equity', filterVal: `SEGMENT:${b.segment}`};
+    }
+    if (groupBy === 'horizon_segment') {
+      return {
+        key: `${b.horizon}|${b.segment}`,
+        label: `${b.horizon} · ${b.segment}`,
+        tag: b.segment,
+        filterVal: `HS:${b.horizon}|${b.segment}`,
+      };
+    }
+    if (groupBy === 'system') {
+      const sysLabel: Record<HistoryBasket['group'], string> = {
+        V2: 'System V2 / V3 · Estimated Net',
+        V1: 'System V1 · Recorded Gross',
+        Opening: 'Opening Baskets · Net',
+      };
+      return {key: b.group, label: sysLabel[b.group], tag: b.group, filterVal: `GROUP:${b.group}`};
+    }
+    return {
+      key: `${b.group}::${b.name}`,
+      label: b.name,
+      tag: `${b.group} · ${b.horizon} · ${b.segment}`,
+      filterVal: `${b.group}::${b.name}`,
+    };
+  };
+
+  const leaderBase = groupBy === 'strategy' ? bucketFiltered : dateFiltered;
+  const leaderMap = new Map<string, {key: string; label: string; tag: string; filterVal: string; rows: ExtendedBasket[]}>();
+  for (const b of leaderBase) {
+    const info = bucketKeyOf(b);
+    if (!leaderMap.has(info.key)) leaderMap.set(info.key, {...info, rows: []});
+    leaderMap.get(info.key)!.rows.push(b);
+  }
+  const leaderboard = [...leaderMap.values()]
+    .map(entry => ({
+      sk: entry.filterVal,
+      name: entry.label,
+      tag: entry.tag,
+      ...calcMetrics(entry.rows),
+    }))
+    .sort((a, b) => b.cum - a.cum);
 
   const activeDates = [...new Set(filteredBaskets.map(b => b.day))].sort().reverse();
   const dates = activeDates.length ? activeDates : [market.day];
@@ -246,16 +310,38 @@ export function HistoryDesk({data}: Props) {
   const selected = filteredBaskets.filter(b => b.day === day);
   const sum = (rows: ExtendedBasket[]) => rows.reduce((tot, b) => tot + b.legs.reduce((p, l) => p + l.pnl, 0), 0);
 
-  const groupLabel: Record<HistoryBasket['group'], string> = {
-    V2: 'System V2 · Estimated Net',
-    V1: 'System V1 · Recorded Gross',
-    Opening: 'Opening Baskets · Net',
-  };
+  // Group selected session baskets by the active groupBy mode
+  const sessionSectionMap = new Map<string, {title: string; rows: ExtendedBasket[]}>();
+  for (const b of selected) {
+    const secKey =
+      groupBy === 'horizon' ? b.horizon :
+      groupBy === 'segment' ? b.segment :
+      groupBy === 'horizon_segment' ? `${b.horizon} · ${b.segment}` :
+      b.group === 'V2' ? 'System V2 / V3 · Estimated Net' :
+      b.group === 'V1' ? 'System V1 · Recorded Gross' :
+      'Opening Baskets · Net';
+    if (!sessionSectionMap.has(secKey)) sessionSectionMap.set(secKey, {title: secKey, rows: []});
+    sessionSectionMap.get(secKey)!.rows.push(b);
+  }
+  const sessionSections = [...sessionSectionMap.values()];
 
-  const activeTitle =
-    strategyFilter === 'ALL' ? 'All Strategies' :
-    strategyFilter.startsWith('GROUP:') ? `${strategyFilter.replace('GROUP:', '')} Group` :
-    strategyFilter.split('::')[1];
+  const activeTitleParts: string[] = [];
+  if (horizonFilter !== 'ALL') activeTitleParts.push(horizonFilter);
+  if (segmentFilter !== 'ALL') activeTitleParts.push(segmentFilter);
+  if (strategyFilter === 'ALL') {
+    if (!activeTitleParts.length) activeTitleParts.push('All Strategies');
+  } else if (strategyFilter.startsWith('GROUP:')) {
+    activeTitleParts.push(`${strategyFilter.replace('GROUP:', '')} Group`);
+  } else if (strategyFilter.startsWith('HORIZON:')) {
+    activeTitleParts.push(strategyFilter.replace('HORIZON:', ''));
+  } else if (strategyFilter.startsWith('SEGMENT:')) {
+    activeTitleParts.push(strategyFilter.replace('SEGMENT:', ''));
+  } else if (strategyFilter.startsWith('HS:')) {
+    activeTitleParts.push(strategyFilter.replace('HS:', '').replace('|', ' · '));
+  } else {
+    activeTitleParts.push(strategyFilter.split('::')[1]);
+  }
+  const activeTitle = activeTitleParts.join(' · ');
 
   return (
     <div className="desk-stack">
@@ -323,10 +409,47 @@ export function HistoryDesk({data}: Props) {
           </div>
           <div className="toolbar-controls">
             <label className="field-inline">
+              <span>Group By</span>
+              <select value={groupBy} onChange={e => { setGroupBy(e.target.value as GroupByMode); setStrategyFilter('ALL'); }}>
+                <option value="strategy">Strategy (Individual)</option>
+                <option value="horizon">Intraday vs BTST</option>
+                <option value="segment">F&amp;O vs Non-F&amp;O</option>
+                <option value="horizon_segment">Horizon × Segment (4-Way)</option>
+                <option value="system">System (V2 / V1 / Opening)</option>
+              </select>
+            </label>
+
+            <div className="field-inline">
+              <span>Horizon</span>
+              <div className="seg-group" role="group" aria-label="Horizon filter">
+                {(['ALL', 'Intraday', 'BTST'] as const).map(h => (
+                  <button key={h} type="button" aria-pressed={horizonFilter === h} onClick={() => setHorizonFilter(h)}>
+                    {h === 'ALL' ? 'All' : h}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            <div className="field-inline">
+              <span>Segment</span>
+              <div className="seg-group" role="group" aria-label="Segment filter">
+                {(['ALL', 'F&O', 'Non-F&O'] as const).map(s => (
+                  <button key={s} type="button" aria-pressed={segmentFilter === s} onClick={() => setSegmentFilter(s)}>
+                    {s === 'ALL' ? 'All' : s}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            <label className="field-inline">
               <span>Strategy</span>
               <select className="strat-select" value={strategyFilter} onChange={e => setStrategyFilter(e.target.value)}>
-                <option value="ALL">All Strategies (Overall)</option>
-                <option value="GROUP:V2">── System V2 Only</option>
+                <option value="ALL">All Matching Strategies</option>
+                <option value="HORIZON:Intraday">── Intraday Only</option>
+                <option value="HORIZON:BTST">── BTST Only</option>
+                <option value="SEGMENT:F&O">── F&amp;O Only</option>
+                <option value="SEGMENT:Non-F&O">── Non-F&amp;O Only</option>
+                <option value="GROUP:V2">── System V2 / V3 Only</option>
                 <option value="GROUP:V1">── System V1 Only</option>
                 <option value="GROUP:Opening">── Opening Baskets Only</option>
                 {stratOptions.map(sk => {
@@ -387,11 +510,11 @@ export function HistoryDesk({data}: Props) {
               />
             </label>
 
-            {(strategyFilter !== 'ALL' || fromDate || uptoDate) && (
+            {(strategyFilter !== 'ALL' || horizonFilter !== 'ALL' || segmentFilter !== 'ALL' || groupBy !== 'strategy' || fromDate || uptoDate) && (
               <button
                 type="button"
                 className="reset-btn"
-                onClick={() => { setStrategyFilter('ALL'); setFromDate(''); setUptoDate(''); }}
+                onClick={() => { setStrategyFilter('ALL'); setHorizonFilter('ALL'); setSegmentFilter('ALL'); setGroupBy('strategy'); setFromDate(''); setUptoDate(''); }}
               >
                 Reset
               </button>
@@ -434,7 +557,7 @@ export function HistoryDesk({data}: Props) {
                     onClick={() => setStrategyFilter(strategyFilter === row.sk ? 'ALL' : row.sk)}
                   >
                     <td className="sym-cell"><strong>{row.name}</strong></td>
-                    <td><span className="engine-tag">{row.grp}</span></td>
+                    <td><span className="engine-tag">{row.tag}</span></td>
                     <td className="num">{row.nDays}</td>
                     <td className="num">{money(row.maxDailyCap)}</td>
                     <td className={`num bold ${pnlColor(row.cum)}`}>{moneySigned(row.cum)}</td>
@@ -496,30 +619,31 @@ export function HistoryDesk({data}: Props) {
             </span>
           </div>
 
-          {groups.map(group => {
-            const rows = selected.filter(b => b.group === group);
-            if (!rows.length) return null;
-            return (
-              <div className="history-section" key={group}>
+          {sessionSections.map(sec => (
+              <div className="history-section" key={sec.title}>
                 <div className="engine-head">
-                  <h4>{groupLabel[group]}</h4>
-                  <strong className={`num ${pnlColor(sum(rows))}`}>{moneySigned(sum(rows))}</strong>
+                  <h4>{sec.title}</h4>
+                  <strong className={`num ${pnlColor(sum(sec.rows))}`}>{moneySigned(sum(sec.rows))}</strong>
                 </div>
                 <div className="basket-list">
-                  {rows.map(b => (
+                  {sec.rows.map(b => (
                     <details className="desk-basket" key={b.key}>
                       <summary className="desk-basket-summary">
                         <div className="basket-summary-left">
                           <span className="chevron" aria-hidden="true" />
                           <div>
-                            <strong>{b.name}</strong>
+                            <div className="basket-name-row">
+                              <strong>{b.name}</strong>
+                              <span className="engine-tag">{b.horizon}</span>
+                              <span className="engine-tag">{b.segment}</span>
+                            </div>
                             <span className="basket-meta">{b.legs.length} closed legs · Cap {money(b.capital)}</span>
                           </div>
                         </div>
                         <div className="basket-summary-right">
                           <div className="pnl-pill-block">
                             <strong className={`pnl-num ${pnlColor(sum([b]))}`}>{moneySigned(sum([b]))}</strong>
-                            {group === 'V2' && (
+                            {b.group === 'V2' && (
                               <span className="pnl-kind">{bps(b.legs.reduce((n, t) => n + (t.bp ?? 0), 0))}</span>
                             )}
                           </div>
@@ -551,8 +675,7 @@ export function HistoryDesk({data}: Props) {
                   ))}
                 </div>
               </div>
-            );
-          })}
+          ))}
           {!selected.length && <p className="empty-state">No realized paper positions recorded for {day}.</p>}
         </section>
       </div>

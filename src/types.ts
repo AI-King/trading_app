@@ -122,11 +122,16 @@ export type HistoryLeg = {
   bp?: number;
 };
 
+export type HorizonBucket = 'Intraday' | 'BTST';
+export type SegmentBucket = 'F&O' | 'Non-F&O';
+
 export type HistoryBasket = {
   day: string;
   key: string;
   name: string;
   group: 'Opening' | 'V1' | 'V2';
+  horizon: HorizonBucket;
+  segment: SegmentBucket;
   legs: HistoryLeg[];
 };
 
