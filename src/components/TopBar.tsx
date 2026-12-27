@@ -1,5 +1,5 @@
 import {useEffect, useState} from 'react';
-import type {Theme, ViewKey} from '../types';
+import type {Theme, ViewKey, VmHealth} from '../types';
 import {THEME_OPTIONS} from '../types';
 import {istTime, marketSessionNow} from '../utils';
 
@@ -24,10 +24,24 @@ const NAV_ITEMS: {key: ViewKey; label: string; short: string}[] = [
 
 export function TopBar({view, onView, theme, onTheme, feed, checkedAt}: Props) {
   const [clock, setClock] = useState(() => marketSessionNow());
+  const [healthOpen, setHealthOpen] = useState(false);
+  const [health, setHealth] = useState<VmHealth | null>(null);
+
   useEffect(() => {
     const t = window.setInterval(() => setClock(marketSessionNow()), 1000);
     return () => window.clearInterval(t);
   }, []);
+
+  async function toggleHealth() {
+    const next = !healthOpen;
+    setHealthOpen(next);
+    if (next) {
+      try {
+        const res = await fetch('/api/health', {cache: 'no-store'});
+        if (res.ok) setHealth(await res.json());
+      } catch { /* ignore */ }
+    }
+  }
 
   const feedDown = /disconnect|error|unavail/i.test(feed);
   const feedWaiting = /connect|wait/i.test(feed);
@@ -70,10 +84,74 @@ export function TopBar({view, onView, theme, onTheme, feed, checkedAt}: Props) {
               <span className="dot" />
               {clock.phase} · {clock.timeStr} IST
             </span>
-            <span className={`feed-pill tone-${feedTone}`} title={checkedAt ? `Last checked ${istTime(checkedAt)} IST` : feed}>
-              <span className="dot" />
-              <span className="feed-text">{feed}</span>
-            </span>
+            <div className="health-wrap">
+              <button
+                type="button"
+                className={`feed-pill tone-${feedTone} feed-pill-btn`}
+                title={checkedAt ? `Last checked ${istTime(checkedAt)} IST · Click for VM Health` : 'Click for VM Health'}
+                onClick={toggleHealth}
+              >
+                <span className="dot" />
+                <span className="feed-text">{feed} · Health</span>
+              </button>
+              {healthOpen && (
+                <div className="health-popover" role="dialog" aria-label="VM Health & Morning Boot Heartbeat">
+                  <div className="health-pop-head">
+                    <strong>VM Health · {health?.env ?? 'Loading…'}</strong>
+                    <button type="button" className="health-close" onClick={() => setHealthOpen(false)}>×</button>
+                  </div>
+                  {health ? (
+                    <div className="health-pop-body">
+                      <div className="health-kv">
+                        <span>Kite Session</span>
+                        <strong className={health.kite_session_ok ? 'positive' : 'negative'}>
+                          {health.kite_session_ok ? 'Fresh Today' : 'Needs Login'}
+                          {health.kite_updated ? ` (${health.kite_updated.slice(11, 16)})` : ''}
+                        </strong>
+                      </div>
+                      <div className="health-kv">
+                        <span>Real-Money Lock</span>
+                        <strong className={health.stop_live_trading ? 'positive' : 'negative'}>
+                          {health.stop_live_trading ? 'STOP_LIVE ON (Safe)' : 'LIVE ARMED'}
+                        </strong>
+                      </div>
+                      <div className="health-kv">
+                        <span>V3 Model Engine</span>
+                        <strong className={health.onnx_4f_active ? 'positive' : ''}>
+                          {health.onnx_4f_active ? 'Full NSE-4F-G6 ONNX' : 'Tree V1 + G6'}
+                        </strong>
+                      </div>
+                      {health.ram_avail_mb !== null && health.ram_total_mb !== null && (
+                        <div className="health-kv">
+                          <span>Free RAM</span>
+                          <strong>{(health.ram_avail_mb / 1024).toFixed(1)} / {(health.ram_total_mb / 1024).toFixed(1)} GB</strong>
+                        </div>
+                      )}
+                      {health.disk_free_gb !== null && (
+                        <div className="health-kv">
+                          <span>Free Disk</span>
+                          <strong>{health.disk_free_gb} / {health.disk_total_gb} GB</strong>
+                        </div>
+                      )}
+                      <div className="health-kv">
+                        <span>Latest Bars / Pre-Open</span>
+                        <strong>{health.latest_bars?.replace('bars_', '').replace('.parquet', '') ?? '—'} / {health.latest_preopen?.slice(-18, -8) ?? '—'}</strong>
+                      </div>
+                      <div className="health-daemons">
+                        {health.daemons.map(d => (
+                          <span key={d.name} className={`daemon-chip ${d.alive ? 'alive' : 'dead'}`}>
+                            <span className="dot" /> {d.name}
+                          </span>
+                        ))}
+                      </div>
+                      <div className="health-ts">Checked {health.checked_at}</div>
+                    </div>
+                  ) : (
+                    <p className="empty-state" style={{padding: '10px 0'}}>Fetching VM heartbeat…</p>
+                  )}
+                </div>
+              )}
+            </div>
           </div>
 
           <select

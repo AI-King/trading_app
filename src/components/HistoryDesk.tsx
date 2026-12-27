@@ -510,6 +510,29 @@ export function HistoryDesk({data}: Props) {
               />
             </label>
 
+            <button
+              type="button"
+              className="reset-btn export-btn"
+              onClick={() => {
+                const header = 'date,system,strategy,horizon,segment,symbol,side,exit_ist,pnl_inr,bp\n';
+                const csvRows = filteredBaskets.flatMap(b =>
+                  b.legs.map(l =>
+                    [b.day, b.group, `"${b.name.replace(/"/g, '""')}"`, b.horizon, b.segment, l.symbol, l.side,
+                     l.exitAt.slice(11, 19), l.pnl.toFixed(2), l.bp !== undefined ? l.bp.toFixed(2) : ''].join(',')
+                  )
+                );
+                const blob = new Blob([header + csvRows.join('\n')], {type: 'text/csv;charset=utf-8;'});
+                const url = URL.createObjectURL(blob);
+                const a = document.createElement('a');
+                a.href = url;
+                a.download = `basket_desk_${activeTitle.replace(/[^a-z0-9]+/gi, '_').toLowerCase()}.csv`;
+                a.click();
+                URL.revokeObjectURL(url);
+              }}
+            >
+              Export CSV
+            </button>
+
             {(strategyFilter !== 'ALL' || horizonFilter !== 'ALL' || segmentFilter !== 'ALL' || groupBy !== 'strategy' || fromDate || uptoDate) && (
               <button
                 type="button"
@@ -522,7 +545,102 @@ export function HistoryDesk({data}: Props) {
           </div>
         </div>
         <EquityChart points={metrics.points} title={activeTitle} />
+
+        {/* Daily P&L Calendar Heatmap */}
+        {metrics.points.length > 0 && (() => {
+          const byMonth = new Map<string, {day: string; daily: number}[]>();
+          const maxAbs = Math.max(1, ...metrics.points.map(p => Math.abs(p.daily)));
+          for (const p of metrics.points) {
+            const ym = p.day.slice(0, 7);
+            if (!byMonth.has(ym)) byMonth.set(ym, []);
+            byMonth.get(ym)!.push({day: p.day, daily: p.daily});
+          }
+          return (
+            <div className="cal-heatmap-wrap">
+              <div className="cal-heatmap-head">
+                <span>Daily P&amp;L Calendar Heatmap ({byMonth.size} mo · {metrics.points.length} sessions)</span>
+                <span className="muted-sub">Hover any tile for exact date &amp; ₹ P&amp;L · Click to inspect session</span>
+              </div>
+              <div className="cal-months">
+                {[...byMonth.entries()].map(([ym, days]) => {
+                  const mSum = days.reduce((a, d) => a + d.daily, 0);
+                  return (
+                    <div className="cal-month-box" key={ym}>
+                      <div className="cal-month-lbl">
+                        <span>{ym}</span>
+                        <strong className={pnlColor(mSum)}>{inrCompact.format(mSum)}</strong>
+                      </div>
+                      <div className="cal-tiles">
+                        {days.map(d => {
+                          const intensity = Math.min(1, 0.22 + (Math.abs(d.daily) / maxAbs) * 0.78);
+                          const bg = d.daily > 0
+                            ? `rgba(16, 185, 129, ${intensity.toFixed(2)})`
+                            : d.daily < 0
+                            ? `rgba(244, 63, 94, ${intensity.toFixed(2)})`
+                            : 'rgba(148, 163, 184, 0.25)';
+                          return (
+                            <button
+                              key={d.day}
+                              type="button"
+                              className={`cal-tile ${day === d.day ? 'selected' : ''}`}
+                              style={{background: bg}}
+                              title={`${d.day}: ${moneySigned(d.daily)}`}
+                              onClick={() => setSession(d.day)}
+                            >
+                              {d.day.slice(8)}
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+          );
+        })()}
       </section>
+
+      {/* Real L5 Orderbook Slippage Audit Card (LTP vs Real L5 Bid/Ask) */}
+      {(() => {
+        const diffs: number[] = [];
+        for (const eng of data.v2 ?? []) {
+          if (eng.engine === 'wolfpack') continue;
+          for (const b of eng.baskets) {
+            const meta = classifyV2(eng.engine, b.book);
+            if (horizonFilter !== 'ALL' && meta.horizon !== horizonFilter) continue;
+            if (segmentFilter !== 'ALL' && meta.segment !== segmentFilter) continue;
+            for (const t of b.trades) {
+              if (!t.exit_ts || t.net_bp === null || t.l5_net_bp === null) continue;
+              const d = exitSession(t.exit_ts);
+              if ((fromDate && d < fromDate) || (uptoDate && d > uptoDate)) continue;
+              diffs.push(t.l5_net_bp - t.net_bp);
+            }
+          }
+        }
+        if (!diffs.length) return null;
+        const sorted = [...diffs].sort((a, b) => a - b);
+        const mean = diffs.reduce((a, b) => a + b, 0) / diffs.length;
+        const med = sorted[Math.floor(sorted.length / 2)];
+        const worst = sorted[0];
+        const best = sorted[sorted.length - 1];
+        return (
+          <section className="panel slippage-panel">
+            <div className="engine-head">
+              <div>
+                <h3>Real L5 Orderbook Execution Audit (L5 Bid/Ask vs LTP)</h3>
+                <span className="basket-meta">Measured across {diffs.length} closed V2/V3 legs in the selected filter (positive = L5 beat LTP, negative = spread cost)</span>
+              </div>
+              <div className="slip-pills">
+                <span className="slip-pill">Mean: <strong className={pnlColor(mean)}>{bps(mean)}</strong></span>
+                <span className="slip-pill">Median: <strong className={pnlColor(med)}>{bps(med)}</strong></span>
+                <span className="slip-pill">Worst: <strong className={pnlColor(worst)}>{bps(worst)}</strong></span>
+                <span className="slip-pill">Best: <strong className={pnlColor(best)}>{bps(best)}</strong></span>
+              </div>
+            </div>
+          </section>
+        );
+      })()}
 
       {/* Clickable Strategy Comparison Leaderboard */}
       {leaderboard.length > 0 && (

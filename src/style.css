@@ -719,3 +719,84 @@ details[open] > summary .chevron { transform: rotate(45deg); }
   .mobile-only { display: grid; }
   .kpi-value { font-size: 18px; }
 }
+
+
+/* ==================== NEW FEATURES: HEALTH POPOVER, V3 REGIME, SL METER, CALENDAR, SLIPPAGE ==================== */
+.health-wrap { position: relative; }
+.feed-pill-btn { cursor: pointer; font-family: inherit; }
+.feed-pill-btn:hover { filter: brightness(1.12); }
+.health-popover {
+  position: absolute; top: calc(100% + 8px); right: 0; width: 310px; z-index: 60;
+  background: var(--surface); border: 1px solid var(--border-strong); border-radius: 12px;
+  box-shadow: var(--shadow); padding: 12px 14px;
+}
+.health-pop-head { display: flex; justify-content: space-between; align-items: center; margin-bottom: 10px; font-size: 0.85rem; }
+.health-close { background: none; border: 0; color: var(--muted); font-size: 1.2rem; cursor: pointer; line-height: 1; }
+.health-pop-body { display: grid; gap: 7px; font-size: 0.78rem; }
+.health-kv { display: flex; justify-content: space-between; gap: 8px; padding-bottom: 5px; border-bottom: 1px solid var(--border); }
+.health-kv span { color: var(--muted); }
+.health-daemons { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 4px; }
+.daemon-chip {
+  display: inline-flex; align-items: center; gap: 5px; padding: 3px 7px; border-radius: 999px;
+  font-size: 0.7rem; font-weight: 600; border: 1px solid var(--border); background: var(--surface-2);
+}
+.daemon-chip .dot { width: 6px; height: 6px; border-radius: 50%; }
+.daemon-chip.alive .dot { background: var(--green); }
+.daemon-chip.dead .dot { background: var(--red); }
+.daemon-chip.dead { opacity: 0.65; }
+.health-ts { font-size: 0.68rem; color: var(--muted); text-align: right; margin-top: 2px; }
+
+.v3-regime-banner {
+  display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 10px;
+  padding: 10px 14px; border-radius: 12px; background: var(--surface); border: 1px solid var(--border-strong);
+  border-left: 4px solid var(--green);
+}
+.v3-regime-banner.braked { border-left-color: var(--amber); }
+.v3-regime-left { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; font-size: 0.84rem; }
+.v3-regime-pills { display: flex; flex-wrap: wrap; gap: 6px; }
+.guard-pill {
+  padding: 3px 8px; border-radius: 999px; font-size: 0.72rem; font-weight: 600;
+  background: var(--surface-2); border: 1px solid var(--border); color: var(--text-soft);
+}
+
+.sl-meter-cell { min-width: 112px; }
+.sl-meter-wrap { display: flex; align-items: center; gap: 7px; }
+.sl-meter-track {
+  position: relative; width: 66px; height: 7px; border-radius: 999px;
+  background: linear-gradient(90deg, rgba(244,63,94,0.38) 0%, rgba(148,163,184,0.22) 31%, rgba(16,185,129,0.38) 100%);
+  border: 1px solid var(--border);
+}
+.sl-zero-tick { position: absolute; top: -2px; bottom: -2px; width: 1.5px; background: var(--muted); }
+.sl-meter-dot {
+  position: absolute; top: 50%; width: 9px; height: 9px; border-radius: 50%;
+  transform: translate(-50%, -50%); border: 1.5px solid var(--bg);
+}
+.sl-meter-dot.pos { background: var(--green); }
+.sl-meter-dot.neg { background: var(--amber); }
+.sl-meter-dot.danger { background: var(--red); box-shadow: 0 0 6px var(--red); }
+
+.export-btn { background: var(--accent-soft); color: var(--accent); border-color: var(--accent); }
+.export-btn:hover { filter: brightness(1.1); }
+
+.cal-heatmap-wrap { margin-top: 14px; padding-top: 12px; border-top: 1px solid var(--border); }
+.cal-heatmap-head { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 8px; font-size: 0.82rem; font-weight: 600; margin-bottom: 10px; }
+.cal-months { display: flex; flex-wrap: wrap; gap: 12px; }
+.cal-month-box {
+  background: var(--surface-2); border: 1px solid var(--border); border-radius: 10px;
+  padding: 8px 10px; min-width: 175px; flex: 1 1 180px;
+}
+.cal-month-lbl { display: flex; justify-content: space-between; font-size: 0.76rem; font-weight: 600; margin-bottom: 7px; }
+.cal-tiles { display: flex; flex-wrap: wrap; gap: 4px; }
+.cal-tile {
+  width: 24px; height: 22px; border-radius: 5px; border: 1px solid rgba(255,255,255,0.08);
+  color: #fff; font-size: 0.68rem; font-weight: 700; cursor: pointer;
+  display: inline-flex; align-items: center; justify-content: center;
+}
+.cal-tile.selected { outline: 2px solid var(--accent); outline-offset: 1px; }
+
+.slippage-panel { padding: 12px 16px; }
+.slip-pills { display: flex; flex-wrap: wrap; gap: 8px; }
+.slip-pill {
+  padding: 4px 10px; border-radius: 999px; font-size: 0.78rem;
+  background: var(--surface-2); border: 1px solid var(--border);
+}

@@ -1,8 +1,8 @@
 import {useEffect, useState} from 'react';
-import type {RealSnapshot} from '../types';
-import {istTime, money, moneySigned, pnlColor} from '../utils';
+import type {RealSnapshot, V2Engine} from '../types';
+import {bps, istTime, money, moneySigned, pnlColor} from '../utils';
 
-export function RealDesk() {
+export function RealDesk({v2}: {v2?: V2Engine[]}) {
   const [live, setLive] = useState<RealSnapshot | null>(null);
   const [err, setErr] = useState('');
 
@@ -230,6 +230,72 @@ export function RealDesk() {
           <p className="empty-state">No exited real-money positions recorded today.</p>
         )}
       </section>
+
+      {/* Paper vs Real Broker Fill Slippage Audit */}
+      {(() => {
+        const paperMap = new Map<string, {book: string; side: string; entry: number; exit: number | null}>();
+        for (const eng of v2 ?? []) {
+          for (const b of eng.baskets) {
+            for (const t of b.trades) {
+              if (t.entry !== null && !paperMap.has(t.symbol)) {
+                paperMap.set(t.symbol, {book: b.book, side: t.side, entry: t.entry, exit: t.exit});
+              }
+            }
+          }
+        }
+        const matched = (live?.running_positions ?? [])
+          .filter(p => paperMap.has(p.symbol))
+          .map(p => {
+            const pp = paperMap.get(p.symbol)!;
+            const sign = p.side === 'SHORT' ? -1 : 1;
+            const slipBp = pp.entry > 0 ? sign * ((p.avg_price - pp.entry) / pp.entry) * 10000 : 0;
+            return {symbol: p.symbol, side: p.side, book: pp.book, paperEntry: pp.entry, realEntry: p.avg_price, slipBp};
+          });
+        const avgSlip = matched.length ? matched.reduce((a, r) => a + r.slipBp, 0) / matched.length : null;
+        return (
+          <section className="panel">
+            <div className="engine-head">
+              <div>
+                <h3>Paper vs. Real Broker Fill Slippage Audit</h3>
+                <span className="basket-meta">Matches today&apos;s live Zerodha fills against V3/V2 paper entries by symbol</span>
+              </div>
+              <strong className={`num ${pnlColor(avgSlip !== null ? -avgSlip : null)}`}>
+                {avgSlip !== null ? `Avg Slippage: ${bps(avgSlip)}` : '0 matched live fills today'}
+              </strong>
+            </div>
+            {matched.length > 0 ? (
+              <div className="table-wrap">
+                <table className="desk-table">
+                  <thead>
+                    <tr>
+                      <th>Symbol</th>
+                      <th>Side</th>
+                      <th>Paper Book</th>
+                      <th className="num">Paper Entry</th>
+                      <th className="num">Real Avg Fill</th>
+                      <th className="num">Slippage (bp)</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {matched.map(r => (
+                      <tr key={r.symbol}>
+                        <td className="sym-cell"><strong>{r.symbol}</strong></td>
+                        <td><span className={`side-pill side-${r.side === 'SHORT' ? 'sell' : 'buy'}`}>{r.side}</span></td>
+                        <td>{r.book}</td>
+                        <td className="num">{money(r.paperEntry)}</td>
+                        <td className="num">{money(r.realEntry)}</td>
+                        <td className={`num bold ${pnlColor(-r.slipBp)}`}>{bps(r.slipBp)}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            ) : (
+              <p className="empty-state">No overlapping live Zerodha &amp; paper positions today — once your ₹25k live ramp starts, exact broker fill slippage (bp) appears here automatically.</p>
+            )}
+          </section>
+        );
+      })()}
 
       {/* 4. Completed / Cancelled / Rejected Order Audit Log */}
       <details className="panel" open={(live?.order_history.length ?? 0) > 0 && (live?.order_history.length ?? 0) <= 15}>

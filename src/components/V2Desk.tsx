@@ -109,6 +109,35 @@ export function V2Desk({engines, quoteStatus, mode = 'v2'}: Props) {
 
   return (
     <div className="desk-stack">
+      {/* V3 Live Risk & Regime Banner */}
+      {v3Only && (() => {
+        const b0 = engineRows[0]?.baskets[0];
+        const ratio = b0?.g6_shift_ratio;
+        const mult = b0?.size_mult;
+        const braked = mult !== null && mult !== undefined && mult < 1;
+        return (
+          <section className={`v3-regime-banner ${braked ? 'braked' : ''}`}>
+            <div className="v3-regime-left">
+              <span className="engine-tag">FULL NSE-4F-G6 ONNX</span>
+              <span className="v3-regime-item">
+                <strong>G6 Macro Shift:</strong>{' '}
+                {ratio !== null && ratio !== undefined ? ratio.toFixed(2) : '—'}
+                {' → '}
+                <strong className={braked ? 'negative' : 'positive'}>
+                  {mult !== null && mult !== undefined ? `${mult.toFixed(1)}× ${braked ? 'HALF-SIZE BRAKE' : 'Full Exposure'}` : '1.0×'}
+                </strong>
+              </span>
+            </div>
+            <div className="v3-regime-pills">
+              <span className="guard-pill">5%-Band Skip</span>
+              <span className="guard-pill">+4.5% Broker SL</span>
+              <span className="guard-pill">+10% Outlier TP</span>
+              <span className="guard-pill">13:30 IST Exit</span>
+            </div>
+          </section>
+        );
+      })()}
+
       {/* Executive KPI Strip */}
       <section className="kpi-grid" aria-label="Session summary">
         <div className="kpi-card">
@@ -306,6 +335,7 @@ export function V2Desk({engines, quoteStatus, mode = 'v2'}: Props) {
                               <th className="num">Entry (L5)</th>
                               {!entriesOnly && <th className="num">{book ? 'Best Exit Quote' : 'Live LTP'}</th>}
                               {!entriesOnly && <th className="num">Exit ({book ? 'L5' : 'LTP'})</th>}
+                              {!entriesOnly && v3Only && <th>SL / TP Meter</th>}
                               {!entriesOnly && <th className="num">Net (bp)</th>}
                               {!entriesOnly && validCapital && <th className="num">Net (₹)</th>}
                             </tr>
@@ -335,9 +365,34 @@ export function V2Desk({engines, quoteStatus, mode = 'v2'}: Props) {
                                   {!entriesOnly && (
                                     <td className="num">
                                       {money(book ? t.book_exit : t.exit)}
-                                      {t.exit_ts && <small className="cell-ts">{t.exit_ts.slice(11, 19)}</small>}
+                                      {t.exit_ts && <small className="cell-ts">{t.exit_ts.slice(11, 19)}{t.exit_reason ? ` · ${t.exit_reason}` : ''}</small>}
                                     </td>
                                   )}
+                                  {!entriesOnly && v3Only && (() => {
+                                    const curPx = t.exit ?? (book ? t.book_mark : t.mark) ?? null;
+                                    const shortPct = t.entry && curPx ? ((t.entry - curPx) / t.entry) * 100 : null;
+                                    // Map [-4.5% SL .. +10% TP] -> [0% .. 100%]
+                                    const pos = shortPct !== null ? Math.max(0, Math.min(100, ((shortPct + 4.5) / 14.5) * 100)) : 31;
+                                    const zeroPos = (4.5 / 14.5) * 100;
+                                    return (
+                                      <td className="sl-meter-cell">
+                                        {shortPct !== null ? (
+                                          <div className="sl-meter-wrap" title={`Short Move: ${shortPct >= 0 ? '+' : ''}${shortPct.toFixed(2)}% (SL -4.5% | TP +10%)`}>
+                                            <div className="sl-meter-track">
+                                              <span className="sl-zero-tick" style={{left: `${zeroPos}%`}} />
+                                              <span
+                                                className={`sl-meter-dot ${shortPct <= -3.0 ? 'danger' : shortPct >= 0 ? 'pos' : 'neg'}`}
+                                                style={{left: `${pos}%`}}
+                                              />
+                                            </div>
+                                            <small className={pnlColor(shortPct)}>{shortPct >= 0 ? '+' : ''}{shortPct.toFixed(1)}%</small>
+                                          </div>
+                                        ) : (
+                                          <span className="muted-sub">Queued</span>
+                                        )}
+                                      </td>
+                                    );
+                                  })()}
                                   {!entriesOnly && <td className={`num bold ${pnlColor(ret)}`}>{bps(ret)}</td>}
                                   {!entriesOnly && validCapital && <td className={`num bold ${pnlColor(legInr)}`}>{moneySigned(legInr)}</td>}
                                 </tr>

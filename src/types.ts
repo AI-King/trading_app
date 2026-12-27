@@ -56,6 +56,7 @@ export type V2Trade = {
   mark_at?: string;
   open_net_bp?: number;
   open_l5_net_bp?: number;
+  exit_reason?: string | null;
 };
 
 export type V2Basket = {
@@ -64,9 +65,28 @@ export type V2Basket = {
   planned_exit_day: string;
   book: string;
   status: string;
+  basket_gross_bp: number | null;
   basket_net_bp: number | null;
   basket_l5_net_bp: number | null;
+  g6_shift_ratio?: number | null;
+  size_mult?: number | null;
   trades: V2Trade[];
+};
+
+export type VmHealth = {
+  checked_at: string;
+  env: string;
+  kite_session_ok: boolean;
+  kite_updated: string | null;
+  stop_live_trading: boolean;
+  onnx_4f_active: boolean;
+  latest_bars: string | null;
+  latest_preopen: string | null;
+  ram_avail_mb: number | null;
+  ram_total_mb: number | null;
+  disk_free_gb: number | null;
+  disk_total_gb: number | null;
+  daemons: {name: string; alive: boolean}[];
 };
 
 export type V2Engine = {

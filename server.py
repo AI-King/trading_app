@@ -355,13 +355,15 @@ def v2_snapshot(root, today, live_quotes=None):
         try:
             with closing(sqlite3.connect(path.resolve().as_uri() + "?mode=ro", uri=True, timeout=1)) as db:
                 db.row_factory = sqlite3.Row
+                extra_b = ", b.g6_shift_ratio, b.size_mult" if prefix == "v3" else ", NULL AS g6_shift_ratio, NULL AS size_mult"
+                extra_t = ", t.exit_reason" if prefix == "v3" else ", NULL AS exit_reason"
                 rows = db.execute(f"""
                     SELECT b.id, {day} AS day, {exit_day} AS planned_exit_day, b.book, b.status,
-                           b.basket_gross_bp, b.basket_net_bp, b.basket_l5_net_bp,
+                           b.basket_gross_bp, b.basket_net_bp, b.basket_l5_net_bp{extra_b},
                            t.id AS trade_id, t.symbol, {side} AS side, t.weight, t.cost_bp,
                            {entry} AS entry, {book_entry} AS book_entry, t.entry_ts,
                            t.exit_ltp AS exit, {book_exit} AS book_exit, t.exit_ts,
-                           t.gross_bp, t.net_bp, t.l5_net_bp
+                           t.gross_bp, t.net_bp, t.l5_net_bp{extra_t}
                     FROM {prefix}_baskets b LEFT JOIN {prefix}_trades t ON t.basket_id=b.id
                     ORDER BY day DESC, b.book, t.id
                 """)
@@ -369,13 +371,14 @@ def v2_snapshot(root, today, live_quotes=None):
                 for row in rows:
                     if row["id"] not in baskets:
                         baskets[row["id"]] = {key: row[key] for key in
-                            ("id", "day", "planned_exit_day", "book", "status", "basket_gross_bp", "basket_net_bp", "basket_l5_net_bp")}
+                            ("id", "day", "planned_exit_day", "book", "status", "basket_gross_bp",
+                             "basket_net_bp", "basket_l5_net_bp", "g6_shift_ratio", "size_mult")}
                         baskets[row["id"]]["trades"] = []
                     if row["trade_id"] is None:
                         continue
                     trade = {key: row[key] for key in
                         ("trade_id", "symbol", "side", "weight", "cost_bp", "entry", "book_entry", "entry_ts",
-                         "exit", "book_exit", "exit_ts", "gross_bp", "net_bp", "l5_net_bp")}
+                         "exit", "book_exit", "exit_ts", "gross_bp", "net_bp", "l5_net_bp", "exit_reason")}
                     if row["entry"] and row["exit"] is None and row["day"] <= today <= row["planned_exit_day"]:
                         quote = (live_quotes or {}).get("NSE:" + row["symbol"].removesuffix("-EQ"))
                         if quote and row["entry_ts"]:
@@ -635,6 +638,92 @@ def live_kite_snapshot(kite_dir):
         return empty_payload
 
 
+def vm_health_snapshot(base_dir: Path, kite_dir: Path) -> dict:
+    """Strictly read-only VM health & morning-boot heartbeat (zero secrets exposed)."""
+    import shutil, subprocess
+    now = datetime.now(IST)
+    today_str = now.date().isoformat()
+
+    # Kite session freshness
+    sess_file = kite_dir / ".session"
+    kite_ok = False
+    kite_updated = None
+    if sess_file.is_file():
+        mtime = datetime.fromtimestamp(sess_file.stat().st_mtime, tz=IST)
+        kite_updated = mtime.strftime("%Y-%m-%d %H:%M IST")
+        kite_ok = mtime.date().isoformat() == today_str
+
+    # Safety lock & ONNX 4F-G6 presence
+    stop_live = (base_dir / "STOP_LIVE_TRADING").exists()
+    v3_mod = base_dir / "multiclock-v3-1330" / "models"
+    onnx_4f = all((v3_mod / fn).is_file() for fn in ("tapefm_v2_prod.onnx", "heatmap2d_prod.onnx", "g5_qdist_prod.onnx"))
+
+    # Latest bars & pre-open archive
+    bars_dir = base_dir / "multiclock-v2-m3b" / "intraday_bars"
+    bars_files = sorted(bars_dir.glob("bars_*.parquet")) if bars_dir.is_dir() else []
+    latest_bars = bars_files[-1].name if bars_files else None
+    po_dir = base_dir / "multiclock-v2-m3b" / "preopen_archive"
+    po_files = sorted(po_dir.glob("nse_preopen_summary_*.parquet")) if po_dir.is_dir() else []
+    latest_preopen = po_files[-1].name if po_files else None
+
+    # RAM & Disk (Linux /proc/meminfo + shutil.disk_usage)
+    ram_total_mb = None
+    ram_avail_mb = None
+    if os.path.isfile("/proc/meminfo"):
+        try:
+            with open("/proc/meminfo") as f:
+                for line in f:
+                    if line.startswith("MemTotal:"):
+                        ram_total_mb = int(line.split()[1]) // 1024
+                    elif line.startswith("MemAvailable:"):
+                        ram_avail_mb = int(line.split()[1]) // 1024
+        except OSError:
+            pass
+    try:
+        du = shutil.disk_usage(base_dir)
+        disk_free_gb = round(du.free / (1024 ** 3), 1)
+        disk_total_gb = round(du.total / (1024 ** 3), 1)
+    except OSError:
+        disk_free_gb = disk_total_gb = None
+
+    # Live daemon checks on Linux
+    daemons = []
+    checks = [
+        ("V3 Full NSE-4F-G6", "v3_0915_to_1330_champ_daemon.py"),
+        ("V2 5-Tier BTST", "v2_m3b_5tier_daemon.py"),
+        ("V2 09:15 Short", "v2_0915_short_daemon.py"),
+        ("L5 Orderbook Collector", "collect_nse1500_l5_orderbook_vm.py"),
+        ("System V1 Clocks", "active_paper_clocks.py"),
+        ("Basket Desk Web", "server.py"),
+    ]
+    if os.name == "posix":
+        for label, pat in checks:
+            try:
+                rc = subprocess.run(["pgrep", "-f", pat], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=1).returncode
+                daemons.append({"name": label, "alive": rc == 0})
+            except Exception:
+                daemons.append({"name": label, "alive": False})
+    else:
+        for label, _ in checks:
+            daemons.append({"name": label, "alive": label == "Basket Desk Web"})
+
+    return {
+        "checked_at": now.strftime("%Y-%m-%d %H:%M:%S IST"),
+        "env": "GCP VM" if os.name == "posix" else "Local Preview",
+        "kite_session_ok": kite_ok,
+        "kite_updated": kite_updated,
+        "stop_live_trading": stop_live,
+        "onnx_4f_active": onnx_4f,
+        "latest_bars": latest_bars,
+        "latest_preopen": latest_preopen,
+        "ram_avail_mb": ram_avail_mb,
+        "ram_total_mb": ram_total_mb,
+        "disk_free_gb": disk_free_gb,
+        "disk_total_gb": disk_total_gb,
+        "daemons": daemons,
+    }
+
+
 class Handler(SimpleHTTPRequestHandler):
     def __init__(self, *args, db_path, kotak_path, monitor, quote_state, kite_dir=None, read_only=False, **kwargs):
         self.db_path, self.monitor = db_path, monitor
@@ -675,6 +764,8 @@ class Handler(SimpleHTTPRequestHandler):
                                      "read_only": self.read_only, "clock_quote_status": self.quote_state["status"], **self.monitor})
         elif self.path == "/api/live":
             self.send_json(200, live_kite_snapshot(self.kite_dir))
+        elif self.path == "/api/health":
+            self.send_json(200, vm_health_snapshot(self.db_path.parent, self.kite_dir))
         elif (self.path in {"/", "/manifest.webmanifest"} or
               self.path.startswith(("/assets/", "/icons/"))):
             super().do_GET()

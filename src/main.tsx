@@ -68,7 +68,7 @@ function App() {
         checkedAt={data.checked_at}
       />
       <main className="desk-main">
-        {view === 'real' && <RealDesk />}
+        {view === 'real' && <RealDesk v2={data.v2} />}
         {view === 'v3' && <V2Desk key="v3" mode="v3" engines={data.v2} quoteStatus={data.clock_quote_status} />}
         {view === 'v2' && <V2Desk key="v2" mode="v2" engines={data.v2} quoteStatus={data.clock_quote_status} />}
         {view === 'short' && <V2Desk key="short" mode="short" engines={data.v2} quoteStatus={data.clock_quote_status} />}
