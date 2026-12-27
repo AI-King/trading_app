@@ -13,11 +13,12 @@ import {savedTheme, themeKey} from './utils';
 function initialView(): ViewKey {
   const h = window.location.hash;
   if (h === '#real') return 'real';
+  if (h === '#v2') return 'v2';
   if (h === '#history') return 'history';
   if (h === '#short-only') return 'short';
   if (h === '#multi-clock' || h === '#btst-replay') return 'multi';
   if (h === '#opening') return 'opening';
-  return 'v2';
+  return 'v3';
 }
 
 function App() {
@@ -68,8 +69,9 @@ function App() {
       />
       <main className="desk-main">
         {view === 'real' && <RealDesk />}
-        {view === 'v2' && <V2Desk key="v2" engines={data.v2} quoteStatus={data.clock_quote_status} />}
-        {view === 'short' && <V2Desk key="short" engines={data.v2} quoteStatus={data.clock_quote_status} shortOnly />}
+        {view === 'v3' && <V2Desk key="v3" mode="v3" engines={data.v2} quoteStatus={data.clock_quote_status} />}
+        {view === 'v2' && <V2Desk key="v2" mode="v2" engines={data.v2} quoteStatus={data.clock_quote_status} />}
+        {view === 'short' && <V2Desk key="short" mode="short" engines={data.v2} quoteStatus={data.clock_quote_status} />}
         {view === 'multi' && <V1Desk baskets={data.multiclock} quoteStatus={data.clock_quote_status} />}
         {view === 'opening' && <OpeningDesk data={data} onRefresh={refresh} onOpenV1={() => setView('multi')} />}
         {view === 'history' && <HistoryDesk data={data} />}

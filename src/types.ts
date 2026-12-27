@@ -202,7 +202,7 @@ export type RealSnapshot = {
   order_history: RealOrder[];
 };
 
-export type ViewKey = 'real' | 'v2' | 'short' | 'multi' | 'opening' | 'history';
+export type ViewKey = 'real' | 'v3' | 'v2' | 'short' | 'multi' | 'opening' | 'history';
 export type Theme = 'dark' | 'terminal' | 'emerald' | 'nord' | 'light' | 'paper' | 'system';
 
 export const THEME_OPTIONS: {value: Theme; label: string}[] = [

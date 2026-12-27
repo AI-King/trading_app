@@ -14,7 +14,8 @@ type Props = {
 
 const NAV_ITEMS: {key: ViewKey; label: string; short: string}[] = [
   {key: 'real', label: 'Real Trades', short: 'Real'},
-  {key: 'v2', label: 'System V2 / V3', short: 'V2/V3'},
+  {key: 'v3', label: 'System V3', short: 'V3'},
+  {key: 'v2', label: 'System V2', short: 'V2'},
   {key: 'short', label: 'Short-Only', short: 'Short'},
   {key: 'multi', label: 'System V1', short: 'V1'},
   {key: 'opening', label: 'Opening', short: 'Open'},

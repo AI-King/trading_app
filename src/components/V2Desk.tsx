@@ -6,10 +6,12 @@ import {bps, classifyV2, istTime, marketSessionNow, money, moneySigned, pnlColor
 type Props = {
   engines?: V2Engine[];
   quoteStatus?: string;
-  shortOnly?: boolean;
+  mode?: 'v3' | 'v2' | 'short';
 };
 
-export function V2Desk({engines, quoteStatus, shortOnly = false}: Props) {
+export function V2Desk({engines, quoteStatus, mode = 'v2'}: Props) {
+  const shortOnly = mode === 'short';
+  const v3Only = mode === 'v3';
   const [session, setSession] = useState('');
   const [filter, setFilter] = useState('');
   const [horizonFilter, setHorizonFilter] = useState<'ALL' | HorizonBucket>('ALL');
@@ -24,8 +26,13 @@ export function V2Desk({engines, quoteStatus, shortOnly = false}: Props) {
   const validCapital = Number.isFinite(capitalValue) && capitalValue > 0;
 
   const market = marketSessionNow();
+  const scopedEngines = (engines ?? []).filter(e => {
+    if (v3Only) return e.engine === 'v3_1330';
+    if (mode === 'v2') return e.engine !== 'v3_1330';
+    return e.engine !== 'm3b';
+  });
   const activeDays = [...new Set(
-    (engines ?? []).flatMap(e =>
+    scopedEngines.flatMap(e =>
       e.baskets.flatMap(b => [b.day, ...b.trades.flatMap(t => (t.exit_ts ? [t.exit_ts.slice(0, 10)] : []))])
     )
   )].sort().reverse();
@@ -35,6 +42,8 @@ export function V2Desk({engines, quoteStatus, shortOnly = false}: Props) {
   const entriesOnly = market.afterClose && day === market.day;
 
   const visibleEngineEntries = Object.entries(v2Books).filter(([key]) => {
+    if (v3Only && key !== 'v3_1330') return false;
+    if (mode === 'v2' && key === 'v3_1330') return false;
     if (filter && filter !== key) return false;
     if (shortOnly && key === 'm3b') return false;
     if (horizonFilter === 'BTST' && key !== 'm3b') return false;
@@ -132,8 +141,12 @@ export function V2Desk({engines, quoteStatus, shortOnly = false}: Props) {
       <section className="panel toolbar-panel">
         <div className="toolbar-head">
           <div>
-            <h2>{shortOnly ? 'Short-Only MIS Desk' : 'System V2 Execution Desk'}</h2>
-            <p className="muted-sub">Weighted net returns in basis points &amp; simulated ₹ · All timestamps IST</p>
+            <h2>{v3Only ? 'System V3 Champion Desk (Full NSE-4F-G6)' : shortOnly ? 'Short-Only MIS Desk' : 'System V2 Execution Desk'}</h2>
+            <p className="muted-sub">
+              {v3Only
+                ? 'Tree V1 + TapeFM v2 + 2D Heatmap + G5 Quantile + G6 Shift Brake · 09:15 → 13:30 IST · +4.5% SL'
+                : 'Weighted net returns in basis points & simulated ₹ · All timestamps IST'}
+            </p>
           </div>
           <div className="toolbar-controls">
             <label className="field-inline">
@@ -175,7 +188,7 @@ export function V2Desk({engines, quoteStatus, shortOnly = false}: Props) {
               </label>
             )}
 
-            {!shortOnly && (
+            {!shortOnly && !v3Only && (
               <div className="field-inline">
                 <span>Horizon</span>
                 <div className="seg-group" role="group" aria-label="V2 horizon filter">
@@ -188,28 +201,32 @@ export function V2Desk({engines, quoteStatus, shortOnly = false}: Props) {
               </div>
             )}
 
-            <div className="field-inline">
-              <span>Segment</span>
-              <div className="seg-group" role="group" aria-label="V2 segment filter">
-                {(['ALL', 'F&O', 'Non-F&O'] as const).map(s => (
-                  <button key={s} type="button" aria-pressed={segmentFilter === s} onClick={() => setSegmentFilter(s)}>
-                    {s === 'ALL' ? 'All' : s}
-                  </button>
-                ))}
-              </div>
-            </div>
-
-            <label className="field-inline">
-              <span>Engine</span>
-              <select value={filter} onChange={e => setFilter(e.target.value)}>
-                <option value="">All engines</option>
-                {Object.entries(v2Books)
-                  .filter(([k]) => !shortOnly || k !== 'm3b')
-                  .map(([k, info]) => (
-                    <option key={k} value={k}>{info.label}</option>
+            {!v3Only && (
+              <div className="field-inline">
+                <span>Segment</span>
+                <div className="seg-group" role="group" aria-label="V2 segment filter">
+                  {(['ALL', 'F&O', 'Non-F&O'] as const).map(s => (
+                    <button key={s} type="button" aria-pressed={segmentFilter === s} onClick={() => setSegmentFilter(s)}>
+                      {s === 'ALL' ? 'All' : s}
+                    </button>
                   ))}
-              </select>
-            </label>
+                </div>
+              </div>
+            )}
+
+            {!v3Only && (
+              <label className="field-inline">
+                <span>Engine</span>
+                <select value={filter} onChange={e => setFilter(e.target.value)}>
+                  <option value="">All engines</option>
+                  {Object.entries(v2Books)
+                    .filter(([k]) => (mode === 'v2' ? k !== 'v3_1330' : k !== 'm3b'))
+                    .map(([k, info]) => (
+                      <option key={k} value={k}>{info.label}</option>
+                    ))}
+                </select>
+              </label>
+            )}
           </div>
         </div>
         {entriesOnly && (
