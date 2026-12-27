@@ -130,7 +130,74 @@ export type HistoryBasket = {
   legs: HistoryLeg[];
 };
 
-export type ViewKey = 'v2' | 'short' | 'multi' | 'opening' | 'history';
+export type RealOrder = {
+  order_id: string;
+  symbol: string;
+  exchange: string;
+  side: string;
+  product: string;
+  variety: string;
+  order_type: string;
+  qty: number;
+  filled_qty: number;
+  pending_qty: number;
+  price: number;
+  trigger_price: number;
+  average_price: number;
+  status: string;
+  status_message: string;
+  timestamp: string;
+  tag: string;
+};
+
+export type RealRunningPosition = {
+  symbol: string;
+  exchange: string;
+  product: string;
+  side: 'LONG' | 'SHORT';
+  qty: number;
+  avg_price: number;
+  ltp: number;
+  notional: number;
+  pnl: number;
+  pnl_pct: number;
+};
+
+export type RealExitedPosition = {
+  symbol: string;
+  exchange: string;
+  product: string;
+  closed_qty: number;
+  buy_price: number;
+  sell_price: number;
+  ltp: number;
+  realized_pnl: number;
+};
+
+export type RealSnapshot = {
+  read_only: boolean;
+  connected: boolean;
+  status: string;
+  updated_at: string;
+  summary: {
+    total_locked_capital: number;
+    available_cash: number;
+    total_equity: number;
+    running_unrealized: number;
+    exited_realized: number;
+    total_day_pnl: number;
+    queued_count: number;
+    running_count: number;
+    exited_count: number;
+    rejected_count: number;
+  };
+  queued_orders: RealOrder[];
+  running_positions: RealRunningPosition[];
+  exited_positions: RealExitedPosition[];
+  order_history: RealOrder[];
+};
+
+export type ViewKey = 'real' | 'v2' | 'short' | 'multi' | 'opening' | 'history';
 export type Theme = 'dark' | 'terminal' | 'emerald' | 'nord' | 'light' | 'paper' | 'system';
 
 export const THEME_OPTIONS: {value: Theme; label: string}[] = [

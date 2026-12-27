@@ -2,6 +2,7 @@ import {useEffect, useState} from 'react';
 import {createRoot} from 'react-dom/client';
 import {HistoryDesk} from './components/HistoryDesk';
 import {OpeningDesk} from './components/OpeningDesk';
+import {RealDesk} from './components/RealDesk';
 import {TopBar} from './components/TopBar';
 import {V1Desk} from './components/V1Desk';
 import {V2Desk} from './components/V2Desk';
@@ -11,6 +12,7 @@ import {savedTheme, themeKey} from './utils';
 
 function initialView(): ViewKey {
   const h = window.location.hash;
+  if (h === '#real') return 'real';
   if (h === '#history') return 'history';
   if (h === '#short-only') return 'short';
   if (h === '#multi-clock' || h === '#btst-replay') return 'multi';
@@ -65,6 +67,7 @@ function App() {
         checkedAt={data.checked_at}
       />
       <main className="desk-main">
+        {view === 'real' && <RealDesk />}
         {view === 'v2' && <V2Desk key="v2" engines={data.v2} quoteStatus={data.clock_quote_status} />}
         {view === 'short' && <V2Desk key="short" engines={data.v2} quoteStatus={data.clock_quote_status} shortOnly />}
         {view === 'multi' && <V1Desk baskets={data.multiclock} quoteStatus={data.clock_quote_status} />}

@@ -441,12 +441,205 @@ def multiclock_snapshot(path, quotes_db, today, live_quotes=None):
         return list(baskets.values())
 
 
+_LIVE_CACHE = {"at": 0.0, "data": None}
+_LIVE_LOCK = threading.Lock()
+_QUEUED_STATUSES = {
+    "OPEN", "TRIGGER PENDING", "AMO REQ RECEIVED", "PUT ORDER REQ RECEIVED",
+    "VALIDATION PENDING", "OPEN PENDING", "MODIFY PENDING", "CANCEL PENDING",
+}
+
+
+def live_kite_snapshot(kite_dir):
+    """Strictly READ-ONLY Zerodha Kite live account snapshot (margins, orders, positions). Zero write/order actions."""
+    import time as _time
+    now_ts = _time.monotonic()
+    with _LIVE_LOCK:
+        if _LIVE_CACHE["data"] is not None and (now_ts - _LIVE_CACHE["at"]) < 5.0:
+            return _LIVE_CACHE["data"]
+
+    now_iso = datetime.now(IST).isoformat()
+    empty_payload = {
+        "read_only": True,
+        "connected": False,
+        "status": "Zerodha Kite session not configured locally",
+        "updated_at": now_iso,
+        "summary": {
+            "total_locked_capital": 0.0,
+            "available_cash": 0.0,
+            "total_equity": 0.0,
+            "running_unrealized": 0.0,
+            "exited_realized": 0.0,
+            "total_day_pnl": 0.0,
+            "queued_count": 0,
+            "running_count": 0,
+            "exited_count": 0,
+            "rejected_count": 0,
+        },
+        "queued_orders": [],
+        "running_positions": [],
+        "exited_positions": [],
+        "order_history": [],
+    }
+
+    env_file = kite_dir / ".env"
+    sess_file = kite_dir / ".session"
+    if not env_file.is_file() or not sess_file.is_file():
+        return empty_payload
+
+    try:
+        from dotenv import dotenv_values
+        from kiteconnect import KiteConnect
+
+        config = dotenv_values(env_file)
+        api_key = config.get("KITE_API_KEY")
+        token = sess_file.read_text().strip()
+        if not api_key or not token:
+            empty_payload["status"] = "Waiting for daily Zerodha Kite login (.session)"
+            return empty_payload
+
+        kite = KiteConnect(api_key=api_key, timeout=6)
+        kite.set_access_token(token)
+
+        # Strictly read-only GET calls: margins, orders, positions
+        margins_raw = kite.margins("equity") or {}
+        orders_raw = kite.orders() or []
+        pos_raw = kite.positions() or {}
+
+        avail = margins_raw.get("available") or {}
+        util = margins_raw.get("utilised") or {}
+        available_cash = float(avail.get("live_balance") or avail.get("cash") or 0.0)
+        used_margin = float(util.get("debits") or 0.0)
+        total_equity = float(margins_raw.get("net") or (available_cash + used_margin))
+
+        queued_orders = []
+        order_history = []
+        rejected_count = 0
+        for o in orders_raw:
+            st = str(o.get("status") or "").upper()
+            ts = o.get("order_timestamp") or o.get("exchange_timestamp")
+            ts_str = ts.isoformat() if hasattr(ts, "isoformat") else (str(ts) if ts else "")
+            item = {
+                "order_id": str(o.get("order_id") or ""),
+                "symbol": str(o.get("tradingsymbol") or ""),
+                "exchange": str(o.get("exchange") or "NSE"),
+                "side": str(o.get("transaction_type") or ""),
+                "product": str(o.get("product") or ""),
+                "variety": str(o.get("variety") or ""),
+                "order_type": str(o.get("order_type") or ""),
+                "qty": int(o.get("quantity") or 0),
+                "filled_qty": int(o.get("filled_quantity") or 0),
+                "pending_qty": int(o.get("pending_quantity") or 0),
+                "price": float(o.get("price") or 0.0),
+                "trigger_price": float(o.get("trigger_price") or 0.0),
+                "average_price": float(o.get("average_price") or 0.0),
+                "status": st,
+                "status_message": str(o.get("status_message") or ""),
+                "timestamp": ts_str,
+                "tag": str(o.get("tag") or ""),
+            }
+            if st in _QUEUED_STATUSES:
+                queued_orders.append(item)
+            else:
+                if st == "REJECTED":
+                    rejected_count += 1
+                order_history.append(item)
+
+        queued_orders.sort(key=lambda x: x["timestamp"], reverse=True)
+        order_history.sort(key=lambda x: x["timestamp"], reverse=True)
+
+        running_positions = []
+        exited_positions = []
+        running_unrealized = 0.0
+        exited_realized = 0.0
+        notional_locked = 0.0
+
+        day_positions = pos_raw.get("day") or pos_raw.get("net") or []
+        for p in day_positions:
+            qty = int(p.get("quantity") or 0)
+            buy_qty = int(p.get("buy_quantity") or 0)
+            sell_qty = int(p.get("sell_quantity") or 0)
+            avg = float(p.get("average_price") or 0.0)
+            ltp = float(p.get("last_price") or 0.0)
+            pnl = float(p.get("pnl") or p.get("m2m") or 0.0)
+            realized = float(p.get("realised") or 0.0)
+            unrealized = float(p.get("unrealised") or 0.0)
+            product = str(p.get("product") or "")
+            symbol = str(p.get("tradingsymbol") or "")
+            exchange = str(p.get("exchange") or "NSE")
+
+            if qty != 0:
+                abs_qty = abs(qty)
+                side = "LONG" if qty > 0 else "SHORT"
+                gross_val = abs_qty * (avg if avg > 0 else ltp)
+                notional_locked += gross_val
+                mtm = unrealized if unrealized != 0.0 else pnl
+                running_unrealized += mtm
+                pnl_pct = ((ltp - avg) / avg * 100.0 * (1 if qty > 0 else -1)) if avg > 0 and ltp > 0 else 0.0
+                running_positions.append({
+                    "symbol": symbol,
+                    "exchange": exchange,
+                    "product": product,
+                    "side": side,
+                    "qty": abs_qty,
+                    "avg_price": avg,
+                    "ltp": ltp,
+                    "notional": gross_val,
+                    "pnl": mtm,
+                    "pnl_pct": pnl_pct,
+                })
+            elif buy_qty > 0 or sell_qty > 0:
+                closed_pnl = realized if realized != 0.0 else pnl
+                exited_realized += closed_pnl
+                exited_positions.append({
+                    "symbol": symbol,
+                    "exchange": exchange,
+                    "product": product,
+                    "closed_qty": max(buy_qty, sell_qty),
+                    "buy_price": float(p.get("buy_price") or 0.0),
+                    "sell_price": float(p.get("sell_price") or 0.0),
+                    "ltp": ltp,
+                    "realized_pnl": closed_pnl,
+                })
+
+        total_locked = used_margin if used_margin > 0 else notional_locked
+        payload = {
+            "read_only": True,
+            "connected": True,
+            "status": f"Zerodha Kite live (read-only) · {datetime.now(IST):%H:%M:%S} IST",
+            "updated_at": now_iso,
+            "summary": {
+                "total_locked_capital": total_locked,
+                "available_cash": available_cash,
+                "total_equity": total_equity,
+                "running_unrealized": running_unrealized,
+                "exited_realized": exited_realized,
+                "total_day_pnl": running_unrealized + exited_realized,
+                "queued_count": len(queued_orders),
+                "running_count": len(running_positions),
+                "exited_count": len(exited_positions),
+                "rejected_count": rejected_count,
+            },
+            "queued_orders": queued_orders,
+            "running_positions": running_positions,
+            "exited_positions": exited_positions,
+            "order_history": order_history,
+        }
+        with _LIVE_LOCK:
+            _LIVE_CACHE["at"] = now_ts
+            _LIVE_CACHE["data"] = payload
+        return payload
+    except Exception as exc:
+        empty_payload["status"] = f"Kite read-only unavailable ({type(exc).__name__})"
+        return empty_payload
+
+
 class Handler(SimpleHTTPRequestHandler):
-    def __init__(self, *args, db_path, kotak_path, monitor, quote_state, read_only=False, **kwargs):
+    def __init__(self, *args, db_path, kotak_path, monitor, quote_state, kite_dir=None, read_only=False, **kwargs):
         self.db_path, self.monitor = db_path, monitor
         self.kotak_path = kotak_path
         self.read_only = read_only
         self.quote_state = quote_state
+        self.kite_dir = kite_dir or ROOT
         super().__init__(*args, directory=str(ROOT / "dist"), **kwargs)
 
     def send_json(self, status, value):
@@ -478,6 +671,8 @@ class Handler(SimpleHTTPRequestHandler):
                                      "kotak_book_baskets": snapshot(kotak, now, book=True),
                                      "kotak_last_quote": kotak.execute("SELECT max(at) FROM marks").fetchone()[0],
                                      "read_only": self.read_only, "clock_quote_status": self.quote_state["status"], **self.monitor})
+        elif self.path == "/api/live":
+            self.send_json(200, live_kite_snapshot(self.kite_dir))
         elif (self.path in {"/", "/manifest.webmanifest"} or
               self.path.startswith(("/assets/", "/icons/"))):
             super().do_GET()
@@ -590,11 +785,11 @@ def main():
     try:
         with ThreadingHTTPServer(("127.0.0.1", args.port),
                                  partial(Handler, db_path=args.db, kotak_path=kotak_path, monitor=monitor,
-                                         quote_state=quote_state)) as server:
+                                         quote_state=quote_state, kite_dir=args.feed.parent)) as server:
             if args.mobile_port is not None:
                 mobile = ThreadingHTTPServer(("127.0.0.1", args.mobile_port),
                                              partial(Handler, db_path=args.db, kotak_path=kotak_path, monitor=monitor,
-                                                     quote_state=quote_state, read_only=True))
+                                                     quote_state=quote_state, kite_dir=args.feed.parent, read_only=True))
                 threading.Thread(target=mobile.serve_forever, daemon=True).start()
             server.serve_forever()
     finally:
