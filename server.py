@@ -337,15 +337,17 @@ def quote_marks(kite_dir, keys):
 
 def v2_snapshot(root, today, live_quotes=None):
     # Each engine owns its ledger and uses portfolio weights instead of share quantities.
+    v3_root = root.parent / "multiclock-v3-1330"
     sources = (
-        ("m3b", "v2_m3b_paper.sqlite3", "v2", "b.trade_day", "b.planned_exit_day",
+        ("v3_1330", v3_root / "v3_1330_short_paper.sqlite3", "v3", "b.exec_day", "b.exec_day",
+         "'SELL'", "t.entry_open", "t.entry_open", "t.exit_ask", 11.5),
+        ("m3b", root / "v2_m3b_paper.sqlite3", "v2", "b.trade_day", "b.planned_exit_day",
          "'BUY'", "t.entry_ltp", "t.entry_ask", "t.exit_bid", 22.0),
-        ("short", "v2_0915_short_paper.sqlite3", "short", "b.exec_day", "b.exec_day",
+        ("short", root / "v2_0915_short_paper.sqlite3", "short", "b.exec_day", "b.exec_day",
          "'SELL'", "t.entry_open", "t.entry_open", "t.exit_ask", 8.0),
     )
     engines = []
-    for engine, filename, prefix, day, exit_day, side, entry, book_entry, book_exit, book_cost in sources:
-        path = root / filename
+    for engine, path, prefix, day, exit_day, side, entry, book_entry, book_exit, book_cost in sources:
         report = {"engine": engine, "available": False, "baskets": []}
         engines.append(report)
         if not path.is_file():

@@ -217,8 +217,17 @@ export const strategyGroups = ['All', 'Control', 'Optimized', 'Blended'] as cons
 export type StrategyGroup = (typeof strategyGroups)[number];
 
 export const v2Books: Record<string, {label: string; tag: string; schedule: string; books: string[]}> = {
+  v3_1330: {
+    label: 'V3 Champion 09:15 → 13:30 Short-Only MIS',
+    tag: 'V3 CHAMP',
+    schedule: '09:15 → 13:30 IST · +4.5% SL · G6 Brake',
+    books: [
+      'V3_0915_1330_ChampB_Top500_Equal',
+      'V3_0915_1330_ChampB_Top500_Boltz',
+    ],
+  },
   short: {
-    label: '09:15 Short-Only MIS',
+    label: 'V2 09:15 Short-Only MIS (CL99)',
     tag: 'MIS SHORT',
     schedule: '09:15 → 15:15 IST',
     books: [

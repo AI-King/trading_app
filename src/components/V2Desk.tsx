@@ -49,7 +49,7 @@ export function V2Desk({engines, quoteStatus, shortOnly = false}: Props) {
         b.trades.some(t => t.exit_ts?.slice(0, 10) === day) ||
         (b.status === 'OPEN' && b.day < day && b.planned_exit_day >= day)
       )
-      .filter(b => !shortOnly || b.book.includes('ShortOnly'));
+      .filter(b => !shortOnly || b.book.includes('ShortOnly') || b.book.includes('ChampB'));
 
     const baskets = entriesOnly
       ? matching
@@ -76,7 +76,7 @@ export function V2Desk({engines, quoteStatus, shortOnly = false}: Props) {
     }
 
     const pending = !entriesOnly && day === market.day
-      ? info.books.filter(name => (!shortOnly || name.includes('ShortOnly')) && !matching.some(b => b.book === name))
+      ? info.books.filter(name => (!shortOnly || name.includes('ShortOnly') || name.includes('ChampB')) && !matching.some(b => b.book === name))
       : [];
 
     return {key, info, engine, baskets, pending};
