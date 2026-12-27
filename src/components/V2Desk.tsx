@@ -1,7 +1,7 @@
 import {useState} from 'react';
 import type {HorizonBucket, SegmentBucket, V2Engine} from '../types';
 import {v2Books} from '../types';
-import {bps, classifyV2, istTime, marketSessionNow, money, moneySigned, pnlColor, v2BookName} from '../utils';
+import {bps, classifyV2, inrCompact, istTime, marketSessionNow, money, moneySigned, pnlColor, v2BookName} from '../utils';
 
 type Props = {
   engines?: V2Engine[];
@@ -331,6 +331,7 @@ export function V2Desk({engines, quoteStatus, mode = 'v2'}: Props) {
                               <th>Symbol</th>
                               <th>Side</th>
                               <th className="num">Weight</th>
+                              {validCapital && <th className="num">Est. Qty</th>}
                               <th className="num">Entry (LTP)</th>
                               <th className="num">Entry (L5)</th>
                               {!entriesOnly && <th className="num">{book ? 'Best Exit Quote' : 'Live LTP'}</th>}
@@ -346,11 +347,20 @@ export function V2Desk({engines, quoteStatus, mode = 'v2'}: Props) {
                                 ? (book ? t.l5_net_bp : t.net_bp)
                                 : (book ? t.open_l5_net_bp : t.open_net_bp) ?? null;
                               const legInr = ret !== null && validCapital ? (capitalValue * t.weight * ret) / 10000 : null;
+                              const allocInr = validCapital ? capitalValue * t.weight : null;
+                              const refPx = t.entry ?? t.book_entry ?? t.mark ?? null;
+                              const estQty = allocInr !== null && refPx && refPx > 0 ? Math.floor(allocInr / refPx) : null;
                               return (
                                 <tr key={t.trade_id}>
                                   <td className="sym-cell"><strong>{t.symbol}</strong></td>
                                   <td><span className={`side-pill side-${t.side.toLowerCase()}`}>{t.side}</span></td>
                                   <td className="num">{(t.weight * 100).toFixed(1)}%</td>
+                                  {validCapital && (
+                                    <td className="num">
+                                      <strong>{estQty !== null ? `${estQty.toLocaleString('en-IN')} sh` : '—'}</strong>
+                                      {allocInr !== null && <small className="cell-ts">{inrCompact.format(allocInr)}</small>}
+                                    </td>
+                                  )}
                                   <td className="num">
                                     {money(t.entry)}
                                     {t.entry_ts && <small className="cell-ts">{t.entry_ts.slice(11, 19)}</small>}
