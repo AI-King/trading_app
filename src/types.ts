@@ -228,6 +228,7 @@ export const v2Books: Record<string, {label: string; tag: string; schedule: stri
     schedule: '09:15 → 13:30 IST · +4.5% SL · G6 Brake',
     books: [
       'V3_0915_1330_ChampB_Top500_Equal',
+      'V3_0915_1330_ChampB_Top500_InvATR2',
       'V3_0915_1330_ChampB_Top500_Boltz',
     ],
   },
